@@ -204,6 +204,8 @@
       lateralPositionM, previousLateralPositionM: lateralPositionM, lateralSpeedMps: 0,
       lateralChangeFromM: null, lateralChangeTargetM: null,
       lateralChangeElapsed: 0, previousLateralChangeElapsed: 0,
+      lateralStallSteps: 0,
+      stuckSteps: 0,
       lastLateralFromM: null, lastLateralTargetM: null, lastLateralCompletedTime: -Infinity,
       previousPosition: position, acceleration: 0, requestedSpeedKmh: null
     };
@@ -265,11 +267,13 @@
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
           - (other.length + vehicle.length) / 2;
         const otherStopped = (other.speed || 0) < 0.5;
-        const stoppedSqueeze = stoppedPullout && otherStopped && !isHaltRequested(other);
-        const movingSqueeze = stoppedPullout && !otherStopped && !isHaltRequested(other);
-        const clearance = (stoppedSqueeze || movingSqueeze)
-          ? Math.max(0.05, LATERAL_CLEARANCE_M * 0.25)
-          : LATERAL_CLEARANCE_M;
+        const halted = isHaltRequested(other);
+        const stoppedSqueeze = stoppedPullout && otherStopped && !halted;
+        const movingSqueeze = stoppedPullout && !otherStopped && !halted;
+        let clearance = LATERAL_CLEARANCE_M;
+        if (stoppedSqueeze) clearance = 0.05;
+        else if (movingSqueeze) clearance = Math.max(0.05, LATERAL_CLEARANCE_M * 0.25);
+        if (halted) clearance = LATERAL_CLEARANCE_M;
         if (lateralGap < clearance
           && longitudinalGap < clearance) {
           return false;
@@ -379,6 +383,8 @@
         && currentLeader.kind !== 'barrier'
         && currentLeader.speed < 1.0
         && vehicle.speed < 1.0;
+      const stuckInQueue = blockedByStoppedLeader
+        && (currentLeader.speed < 0.5 && vehicle.speed < 0.5);
       if (!vehicle.passedTarget || state.time - vehicle.passedTargetTime < RETURN_LANE_DELAY
         || !laneOpenFor(world, vehicle, vehicle.returnLane)) {
         if (blockedByStoppedLeader) {
@@ -404,7 +410,13 @@
             gain: 0, returning: true
           };
         }
-        if (blockedByStoppedLeader) {
+        if (stuckInQueue) {
+          vehicle.returnLane = null;
+          vehicle.returnLateralPositionM = null;
+          vehicle.passingTargetId = null;
+          vehicle.passedTarget = false;
+          vehicle.passedTargetTime = null;
+        } else if (blockedByStoppedLeader) {
           vehicle.returnLane = null;
           vehicle.returnLateralPositionM = null;
           vehicle.passingTargetId = null;
@@ -478,7 +490,7 @@
           && Math.abs(lateralPositionM - vehicle.lastLateralFromM) < 0.15
           && Math.abs(vehicle.lateralPositionM - vehicle.lastLateralTargetM) < 0.15
           && vehicle.speed < 1.0;
-        if (recentReverse) continue;
+        if (recentReverse && (vehicle.stuckSteps || 0) < 80) continue;
         const stoppedEscape = vehicle.speed < 0.5
           && leader
           && !isHaltRequested(leader)
@@ -944,6 +956,15 @@
         )) {
           lateralPositionM = proposedLateralPositionM;
           lateralChangeElapsed = proposedElapsed;
+          vehicle.lateralStallSteps = 0;
+        } else if (vehicle.speed < 0.5) {
+          vehicle.lateralStallSteps = (vehicle.lateralStallSteps || 0) + 1;
+        }
+        if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5) {
+          lateralChangeFromM = null;
+          lateralChangeTargetM = null;
+          vehicle.lateralStallSteps = 0;
+          vehicle.cooldown = Math.max(vehicle.cooldown, 12);
         }
         if (lateralChangeElapsed >= changeDuration) {
           lateralPositionM = lateralChangeTargetM;
@@ -981,6 +1002,11 @@
         vehicle.returnLateralPositionM = null;
       }
       vehicle.cooldown = Math.max(0, vehicle.cooldown - 1);
+      if (!isHaltRequested(vehicle) && vehicle.speed < 0.2 && vehicle.lateralChangeFromM === null) {
+        vehicle.stuckSteps = (vehicle.stuckSteps || 0) + 1;
+      } else if (vehicle.speed >= 0.5 || vehicle.lateralChangeFromM !== null) {
+        vehicle.stuckSteps = 0;
+      }
       vehicle.previousLateralPositionM = vehicle.lateralPositionM;
       const lateralState = nextLateralStates.get(vehicle.id);
       if (vehicle.lateralChangeFromM !== null) {
@@ -1015,6 +1041,7 @@
             vehicle.lastLateralFromM = completedFromM;
             vehicle.lastLateralTargetM = completedTargetM;
             vehicle.lastLateralCompletedTime = state.time;
+            vehicle.lateralStallSteps = 0;
             if (isReversal && vehicle.speed < 0.8) {
               vehicle.cooldown = Math.max(vehicle.cooldown, 60);
             }
