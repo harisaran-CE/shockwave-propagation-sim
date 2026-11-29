@@ -233,10 +233,12 @@
     duration = LANE_CHANGE_DURATION, passingTargetId = null
   ) {
     const startLateralPositionM = vehicle.lateralPositionM;
-    const sampleCount = 12;
+    const dist = Math.abs(targetLateralPositionM - startLateralPositionM);
+    const effectiveDuration = vehicle.speed < 0.5 ? Math.max(duration, dist / 1.0) : duration;
+    const sampleCount = Math.max(12, Math.ceil(effectiveDuration / 0.05));
     for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex += 1) {
       const progress = sampleIndex / sampleCount;
-      const elapsed = progress * duration;
+      const elapsed = progress * effectiveDuration;
       const eased = progress * progress * (3 - 2 * progress);
       const lateralPosition = startLateralPositionM
         + (targetLateralPositionM - startLateralPositionM) * eased;
@@ -261,7 +263,22 @@
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
           - (other.length + vehicle.length) / 2;
         if (lateralGap < LATERAL_CLEARANCE_M
-          && longitudinalGap < LATERAL_CLEARANCE_M) return false;
+          && longitudinalGap < LATERAL_CLEARANCE_M) {
+          const stoppedPullout = vehicle.speed < 0.5 && (other.speed || 0) < 0.5;
+          if (stoppedPullout) {
+            const vFront = longitudinalPosition + vehicle.length / 2;
+            const vRear = longitudinalPosition - vehicle.length / 2;
+            const oFront = otherLongitudinalPosition + other.length / 2;
+            const oRear = otherLongitudinalPosition - other.length / 2;
+            const startedBehind = vehicle.position + vehicle.length / 2 <= other.position + other.length / 2 + 0.5;
+            const startedAhead = vehicle.position - vehicle.length / 2 >= other.position - other.length / 2 - 0.5;
+            const nowBehind = vFront <= oFront + 0.5;
+            const nowAhead = vRear >= oRear - 0.5;
+            const noLongitudinalPenetration = (startedBehind && nowBehind) || (startedAhead && nowAhead);
+            if (noLongitudinalPenetration) continue;
+          }
+          return false;
+        }
       }
       if (occupiedLanes({ width: vehicle.width, lane: targetLane }, lateralPosition)
         .some((lane) => barrierBlocksLane(world, lane)
@@ -302,13 +319,18 @@
     ignoredLeaderId = null
   ) {
     if (leader && leader.id === ignoredLeaderId && !isHaltRequested(leader)) leader = null;
+    const horizon = (vehicle.speed < 0.5 || (follower && follower.speed < 0.5)) ? 4.0 : LANE_CHANGE_DURATION;
     if (leader) {
       const frontGap = leader.position - leader.length / 2 - vehicle.position - vehicle.length / 2;
-      if (frontGap < LATERAL_CLEARANCE_M) return false;
+      const latGap = Math.abs((leader.lateralPositionM ?? 0) - vehicle.lateralPositionM) - ((leader.width ?? 0) + vehicle.width) / 2;
+      const frontGapAtEnd = frontGap + ((leader.speed || 0) - (vehicle.speed || 0)) * horizon;
+      if (frontGap < LATERAL_CLEARANCE_M && latGap < LATERAL_CLEARANCE_M && frontGapAtEnd < LATERAL_CLEARANCE_M) return false;
     }
     if (follower) {
       const rearGap = vehicle.position - vehicle.length / 2 - follower.position - follower.length / 2;
-      if (rearGap < LATERAL_CLEARANCE_M) return false;
+      const latGap = Math.abs((follower.lateralPositionM ?? 0) - vehicle.lateralPositionM) - ((follower.width ?? 0) + vehicle.width) / 2;
+      const rearGapAtEnd = rearGap + ((vehicle.speed || 0) - (follower.speed || 0)) * horizon;
+      if (rearGap < LATERAL_CLEARANCE_M && latGap < LATERAL_CLEARANCE_M && rearGapAtEnd < LATERAL_CLEARANCE_M) return false;
     }
     return true;
   }
@@ -399,6 +421,10 @@
       }
       currentLeader = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id).leader;
     }
+    if (currentLeader && currentLeader.kind !== 'barrier' && (currentLeader.speed || 0) < 0.5 && vehicle.speed < 0.5) {
+      vehicle.waitingForMerge = false;
+      // allow stopped pull-out evaluation even if normal pass thresholds don't match
+    }
 
     const barrierAhead = barrierBlocksLane(world, vehicle.lane)
       && world.barrierPositionM > vehicle.position + vehicle.length / 2;
@@ -425,10 +451,10 @@
       - vehicle.position - vehicle.length / 2;
     const queuedAtFullClosure = world.scenario === 'closure'
       && barrierAhead && barrierDistance <= closureDecisionDistance;
-    const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && currentLeader.speed < 1.0;
+    const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && (currentLeader.speed < 1.0 || (currentLeader.speed < 0.5 && vehicle.speed < 0.5));
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
       && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
-      && currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD);
+      && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD) || blockedBySlowLeader);
     if (!needsClosureMerge && !needsPass && !blockedBySlowLeader) {
       vehicle.waitingForMerge = false;
       return null;
