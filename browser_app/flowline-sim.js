@@ -412,8 +412,8 @@
     const queuedAtFullClosure = world.scenario === 'closure'
       && barrierAhead && barrierDistance <= closureDecisionDistance;
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
-      && closingSpeed >= MIN_PASSING_CLOSING_SPEED
-      && currentGap <= Math.max(25, closingSpeed * PASSING_LOOKAHEAD);
+      && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || currentLeader.speed < 1.0)
+      && currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD);
     if (!needsClosureMerge && !needsPass) {
       vehicle.waitingForMerge = false;
       return null;
