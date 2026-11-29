@@ -984,10 +984,25 @@
           vehicle.lateralChangeTargetM = lateralState.lateralChangeTargetM;
         }
         if (vehicle.lateralChangeTargetM !== null && Math.abs(vehicle.lateralChangeTargetM - vehicle.lateralPositionM) < 0.01) {
+          const completedFromM = vehicle.lateralChangeFromM;
+          const completedTargetM = vehicle.lateralChangeTargetM;
           vehicle.lateralPositionM = vehicle.lateralChangeTargetM;
           vehicle.lateralChangeFromM = null;
           vehicle.lateralChangeTargetM = null;
           vehicle.lateralChangeElapsed = vehicle.lateralChangeDuration;
+          if (completedFromM !== null) {
+            vehicle.lastLateralFromM = completedFromM;
+            vehicle.lastLateralTargetM = completedTargetM;
+            vehicle.lastLateralCompletedTime = state.time;
+            const isReversal = vehicle.prevCompletedLateralTargetM !== null
+              && Math.abs(completedTargetM - vehicle.prevCompletedLateralFromM) < 0.15
+              && Math.abs(completedFromM - vehicle.prevCompletedLateralTargetM) < 0.15;
+            vehicle.prevCompletedLateralFromM = completedFromM;
+            vehicle.prevCompletedLateralTargetM = completedTargetM;
+            if (isReversal && vehicle.speed < 0.8) {
+              vehicle.cooldown = Math.max(vehicle.cooldown, 60);
+            }
+          }
         }
       }
       vehicle.lateralSpeedMps = (vehicle.lateralPositionM - vehicle.previousLateralPositionM) / STEP;
