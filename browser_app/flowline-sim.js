@@ -354,31 +354,52 @@
   function proposalFor(world, state, vehicle) {
     if (isHaltRequested(vehicle)) return null;
     if (vehicle.cooldown > 0 || vehicle.lateralChangeFromM !== null) return null;
-    if (vehicle.returnLane !== null) {
-      if (!vehicle.passedTarget || state.time - vehicle.passedTargetTime < RETURN_LANE_DELAY
-        || !laneOpenFor(world, vehicle, vehicle.returnLane)) return null;
-      const returnLateralPositionM = vehicle.returnLateralPositionM;
-      const { leader, follower } = laneNeighbors(
-        world, state.vehicles, vehicle.returnLane, vehicle.position, vehicle.id,
-        returnLateralPositionM
-      );
-      const { leader: currentLeader } = laneNeighbors(
-        world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id
-      );
-      if (lateralPathIsClear(world, state.vehicles, vehicle, vehicle.returnLane, returnLateralPositionM)
-        && safeGaps(vehicle, leader, follower)
-        && idm(vehicle, leader) >= idm(vehicle, currentLeader) - 0.25) {
-        return {
-          vehicle, lane: vehicle.returnLane, lateralPositionM: returnLateralPositionM,
-          gain: 0, returning: true
-        };
-      }
-      return null;
-    }
-
-    const { leader: currentLeader } = laneNeighbors(
+    let { leader: currentLeader } = laneNeighbors(
       world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id
     );
+    if (vehicle.returnLane !== null) {
+      const blockedByStoppedLeader = currentLeader
+        && currentLeader.kind !== 'barrier'
+        && currentLeader.speed < 1.0
+        && vehicle.speed < 1.0;
+      if (!vehicle.passedTarget || state.time - vehicle.passedTargetTime < RETURN_LANE_DELAY
+        || !laneOpenFor(world, vehicle, vehicle.returnLane)) {
+        if (blockedByStoppedLeader) {
+          vehicle.returnLane = null;
+          vehicle.returnLateralPositionM = null;
+          vehicle.passingTargetId = null;
+          vehicle.passedTarget = false;
+          vehicle.passedTargetTime = null;
+        } else {
+          return null;
+        }
+      } else {
+        const returnLateralPositionM = vehicle.returnLateralPositionM;
+        const { leader, follower } = laneNeighbors(
+          world, state.vehicles, vehicle.returnLane, vehicle.position, vehicle.id,
+          returnLateralPositionM
+        );
+        if (lateralPathIsClear(world, state.vehicles, vehicle, vehicle.returnLane, returnLateralPositionM)
+          && safeGaps(vehicle, leader, follower)
+          && idm(vehicle, leader) >= idm(vehicle, currentLeader) - 0.25) {
+          return {
+            vehicle, lane: vehicle.returnLane, lateralPositionM: returnLateralPositionM,
+            gain: 0, returning: true
+          };
+        }
+        if (blockedByStoppedLeader) {
+          vehicle.returnLane = null;
+          vehicle.returnLateralPositionM = null;
+          vehicle.passingTargetId = null;
+          vehicle.passedTarget = false;
+          vehicle.passedTargetTime = null;
+        } else {
+          return null;
+        }
+      }
+      currentLeader = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id).leader;
+    }
+
     const barrierAhead = barrierBlocksLane(world, vehicle.lane)
       && world.barrierPositionM > vehicle.position + vehicle.length / 2;
     const barrierDistance = world.barrierPositionM - vehicle.position - vehicle.length / 2;
@@ -1063,7 +1084,7 @@
     };
   }
 
-  window.FlowlineSim = Object.freeze({
+  const api = Object.freeze({
     SIM_CONFIG, STEP, ROAD_LENGTH, LANE_WIDTH_M, LATERAL_CLEARANCE_M, GEOMETRY_EPSILON_M,
     SUBLANE_COUNT, ENTRY_SPILLBACK_DURATION, LANE_CHANGE_DURATION, MIN_LANE_GAIN,
     MIN_PASSING_CLOSING_SPEED, PASSING_LOOKAHEAD, RETURN_LANE_DELAY,
@@ -1078,4 +1099,6 @@
     riskIndex, observePotentialCollision, forceDemonstrationCollision, step, createState, metricsSnapshot,
     followingPairs, summarizePairs
   });
+  if (typeof window !== 'undefined') window.FlowlineSim = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
