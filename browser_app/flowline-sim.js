@@ -411,16 +411,17 @@
       - vehicle.position - vehicle.length / 2;
     const queuedAtFullClosure = world.scenario === 'closure'
       && barrierAhead && barrierDistance <= closureDecisionDistance;
+    const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && currentLeader.speed < 1.0;
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
-      && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || currentLeader.speed < 1.0)
+      && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
       && currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD);
-    if (!needsClosureMerge && !needsPass) {
+    if (!needsClosureMerge && !needsPass && !blockedBySlowLeader) {
       vehicle.waitingForMerge = false;
       return null;
     }
     const currentAcceleration = idm(vehicle, currentLeader);
     let best = null;
-    if (needsPass && !needsClosureMerge) {
+    if ((needsPass || blockedBySlowLeader) && !needsClosureMerge) {
       for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane)) {
         if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35
           || !lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
