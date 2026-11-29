@@ -304,18 +304,11 @@
     if (leader && leader.id === ignoredLeaderId && !isHaltRequested(leader)) leader = null;
     if (leader) {
       const frontGap = leader.position - leader.length / 2 - vehicle.position - vehicle.length / 2;
-      const closing = Math.max(0, vehicle.speed - leader.speed);
-      const requiredGap = vehicle.minimumGap + vehicle.speed * (vehicle.headway + vehicle.reaction)
-        + closing ** 2 / (2 * vehicle.deceleration);
-      if (frontGap < requiredGap) return false;
+      if (frontGap < LATERAL_CLEARANCE_M) return false;
     }
     if (follower) {
       const rearGap = vehicle.position - vehicle.length / 2 - follower.position - follower.length / 2;
-      const closing = Math.max(0, follower.speed - vehicle.speed);
-      const requiredGap = follower.minimumGap + follower.speed * follower.headway
-        + follower.speed * follower.reaction + closing ** 2 / (2 * follower.deceleration);
-      if (rearGap < requiredGap) return false;
-      if (idm(follower, vehicle) < -maxFollowerDeceleration) return false;
+      if (rearGap < LATERAL_CLEARANCE_M) return false;
     }
     return true;
   }
