@@ -263,10 +263,14 @@
           - (other.width + vehicle.width) / 2;
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
           - (other.length + vehicle.length) / 2;
-        if (lateralGap < LATERAL_CLEARANCE_M
-          && longitudinalGap < LATERAL_CLEARANCE_M) {
-          const otherStopped = (other.speed || 0) < 0.5;
-          if (stoppedPullout && otherStopped && !isHaltRequested(other)) continue;
+        const otherStopped = (other.speed || 0) < 0.5;
+        const stoppedSqueeze = stoppedPullout && otherStopped && !isHaltRequested(other);
+        const movingSqueeze = stoppedPullout && !otherStopped && !isHaltRequested(other);
+        const clearance = (stoppedSqueeze || movingSqueeze)
+          ? Math.max(0.05, LATERAL_CLEARANCE_M * 0.25)
+          : LATERAL_CLEARANCE_M;
+        if (lateralGap < clearance
+          && longitudinalGap < clearance) {
           return false;
         }
       }
@@ -488,13 +492,14 @@
           world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
         );
-        if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
-          LANE_CHANGE_DURATION, passTarget.id)
-          || !safeGaps(
+        const clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
+          LANE_CHANGE_DURATION, passTarget.id);
+        const safe = safeGaps(
             vehicle, leader, follower,
             needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
             passTarget.id
-          )) continue;
+          );
+        if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
           ? 1 + Math.max(0, (closureDecisionDistance - barrierDistance) / 20) : 0;
