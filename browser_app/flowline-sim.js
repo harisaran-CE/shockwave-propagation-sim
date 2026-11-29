@@ -510,7 +510,7 @@
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
           ? 1 + Math.max(0, (closureDecisionDistance - barrierDistance) / 20) : 0;
-        const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && currentLeader.speed < 1.0;
+        const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && (currentLeader.speed < 1.0 || (currentLeader.speed < 0.5 && vehicle.speed < 0.5));
         const decisionGain = needsClosureMerge ? closureGain : (blockedBySlowLeader ? Math.max(gain, MIN_LANE_GAIN) : gain);
         const score = decisionGain
           - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
