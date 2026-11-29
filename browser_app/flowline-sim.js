@@ -478,7 +478,7 @@
     if (needsClosureMerge && !best && !vehicle.waitingForMerge) {
       state.eventText = `${profiles[vehicle.kind].label} ${vehicle.id + 1} is waiting for a safe gap before the closure.`;
     }
-    vehicle.waitingForMerge = needsClosureMerge && !best;
+    vehicle.waitingForMerge = needsClosureMerge ? !best : false;
     return best;
   }
 
