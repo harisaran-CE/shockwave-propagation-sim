@@ -266,19 +266,7 @@
         if (lateralGap < LATERAL_CLEARANCE_M
           && longitudinalGap < LATERAL_CLEARANCE_M) {
           const otherStopped = (other.speed || 0) < 0.5;
-          if (stoppedPullout && otherStopped) {
-            const vFront = longitudinalPosition + vehicle.length / 2;
-            const vRear = longitudinalPosition - vehicle.length / 2;
-            const oFront = otherLongitudinalPosition + other.length / 2;
-            const oRear = otherLongitudinalPosition - other.length / 2;
-            const startedBehind = vehicle.position + vehicle.length / 2 <= other.position + other.length / 2 + 0.5;
-            const startedAhead = vehicle.position - vehicle.length / 2 >= other.position - other.length / 2 - 0.5;
-            const nowBehind = vFront <= oFront + 0.5;
-            const nowAhead = vRear >= oRear - 0.5;
-            const noLongitudinalPenetration = (startedBehind && nowBehind) || (startedAhead && nowAhead);
-            if (noLongitudinalPenetration) continue;
-            if (!isHaltRequested(other)) continue;
-          }
+          if (stoppedPullout && otherStopped && !isHaltRequested(other)) continue;
           return false;
         }
       }
