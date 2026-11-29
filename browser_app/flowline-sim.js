@@ -96,10 +96,6 @@
     return !!vehicle && vehicle.kind !== 'barrier' && vehicle.requestedSpeedKmh === 0;
   }
 
-  function isHaltedObstacle(vehicle) {
-    return isHaltRequested(vehicle) && (vehicle.speed ?? 0) < 0.5;
-  }
-
   function barrierBlocksLane(world, lane) {
     return world.scenario === 'closure'
       || (world.scenario === 'partial' && lane === world.closedLane);
@@ -172,7 +168,7 @@
     if (!leader) return unconstrainedCeiling;
     const gap = Math.max(0, leader.position - leader.length / 2
       - vehicle.position - vehicle.length / 2);
-    if (leader.kind === 'barrier' || isHaltRequested(leader)) {
+    if (leader.kind === 'barrier') {
       const available = Math.max(0, gap - vehicle.minimumGap);
       const responseTime = vehicle.headway + vehicle.reaction;
       const discriminant = responseTime ** 2 + 2 * available / vehicle.deceleration;
@@ -249,12 +245,10 @@
       const longitudinalPosition = vehicle.position + vehicle.speed * elapsed;
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
-        if (other.id === passingTargetId && !isHaltedObstacle(other)) continue;
-        const otherLongitudinalPosition = isHaltedObstacle(other)
-          ? other.position
-          : other.position + other.speed * elapsed;
+        if (other.id === passingTargetId) continue;
+        const otherLongitudinalPosition = other.position + other.speed * elapsed;
         let otherLateralPositionM = other.lateralPositionM;
-        if (other.lateralChangeFromM !== null && !isHaltedObstacle(other)) {
+        if (other.lateralChangeFromM !== null) {
           const otherProgress = Math.min(
             1, (other.lateralChangeElapsed + elapsed) / other.lateralChangeDuration
           );
@@ -262,7 +256,6 @@
           otherLateralPositionM = other.lateralChangeFromM
             + (other.lateralChangeTargetM - other.lateralChangeFromM) * otherEasedProgress;
         }
-        if (isHaltedObstacle(other)) otherLateralPositionM = other.lateralPositionM;
         const lateralGap = Math.abs(otherLateralPositionM - lateralPosition)
           - (other.width + vehicle.width) / 2;
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
@@ -292,7 +285,7 @@
       speed * vehicle.headway
         + speed * closing / (2 * Math.sqrt(vehicle.accelerationLimit * vehicle.deceleration))
     );
-    if (leader.kind === 'barrier' || isHaltRequested(leader)) {
+    if (leader.kind === 'barrier') {
       const comfortableStopDistance = vehicle.minimumGap
         + speed * (vehicle.headway + vehicle.reaction)
         + speed ** 2 / (2 * vehicle.deceleration);
@@ -366,10 +359,7 @@
   }
 
   function proposalFor(world, state, vehicle) {
-    if (isHaltRequested(vehicle)) {
-      vehicle.waitingForMerge = false;
-      return null;
-    }
+    if (isHaltRequested(vehicle)) return null;
     if (vehicle.cooldown > 0 || vehicle.lateralChangeFromM !== null) return null;
     if (vehicle.returnLane !== null) {
       if (!vehicle.passedTarget || state.time - vehicle.passedTargetTime < RETURN_LANE_DELAY
@@ -419,22 +409,18 @@
     const passTarget = currentLeader;
     const currentGap = currentLeader.position - currentLeader.length / 2
       - vehicle.position - vehicle.length / 2;
-    const leaderIsHalted = isHaltRequested(currentLeader);
     const queuedAtFullClosure = world.scenario === 'closure'
       && barrierAhead && barrierDistance <= closureDecisionDistance;
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
-      && (leaderIsHalted
-        ? currentGap <= Math.max(40, vehicle.speed * (vehicle.headway + vehicle.reaction + LANE_CHANGE_DURATION) + 20)
-        : (closingSpeed >= MIN_PASSING_CLOSING_SPEED
-          && currentGap <= Math.max(25, closingSpeed * PASSING_LOOKAHEAD)));
+      && closingSpeed >= MIN_PASSING_CLOSING_SPEED
+      && currentGap <= Math.max(25, closingSpeed * PASSING_LOOKAHEAD);
     if (!needsClosureMerge && !needsPass) {
       vehicle.waitingForMerge = false;
       return null;
     }
     const currentAcceleration = idm(vehicle, currentLeader);
     let best = null;
-    const allowSameLaneSqueeze = needsPass && !needsClosureMerge && !leaderIsHalted;
-    if (allowSameLaneSqueeze) {
+    if (needsPass && !needsClosureMerge) {
       for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane)) {
         if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35
           || !lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
@@ -459,7 +445,6 @@
         }
       }
     }
-    const haltedTarget = leaderIsHalted ? currentLeader : null;
     for (const lane of [vehicle.lane - 1, vehicle.lane + 1]) {
       if (lane < 0 || lane > 1 || !laneOpenFor(world, vehicle, lane)) continue;
       const laneClosesAhead = barrierBlocksLane(world, lane)
@@ -470,26 +455,23 @@
       for (const lateralPositionM of lateralTrackPositions(vehicle, lane)) {
         const { leader, follower } = laneNeighbors(
           world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
-          null, haltedTarget?.id ?? passTarget.id
+          null, passTarget.id
         );
         if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
-          LANE_CHANGE_DURATION, haltedTarget?.id ?? passTarget.id)
+          LANE_CHANGE_DURATION, passTarget.id)
           || !safeGaps(
             vehicle, leader, follower,
-            (needsClosureMerge || leaderIsHalted) ? 0.5 : SAFE_FOLLOWER_DECELERATION,
-            haltedTarget?.id ?? passTarget.id
+            needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
+            passTarget.id
           )) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
           ? 1 + Math.max(0, (closureDecisionDistance - barrierDistance) / 20) : 0;
-        const haltGain = leaderIsHalted
-          ? 1.5 + Math.max(0, (40 - Math.min(40, currentGap)) / 20)
-          : 0;
-        const decisionGain = needsClosureMerge ? closureGain : (leaderIsHalted ? Math.max(gain, haltGain) : gain);
+        const decisionGain = needsClosureMerge ? closureGain : gain;
         const score = decisionGain
           - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
-        const gainOk = needsClosureMerge || leaderIsHalted || gain >= MIN_LANE_GAIN;
-        if (gainOk && (!best || score > best.score)) {
+        if ((needsClosureMerge || gain >= MIN_LANE_GAIN)
+          && (!best || score > best.score)) {
           best = {
             vehicle, lane, lateralPositionM,
             gain: decisionGain, score, returning: false,
@@ -498,12 +480,10 @@
         }
       }
     }
-    if ((needsClosureMerge || leaderIsHalted) && !best && !vehicle.waitingForMerge) {
-      state.eventText = leaderIsHalted
-        ? `${profiles[vehicle.kind].label} ${vehicle.id + 1} is waiting for a safe gap to bypass halted traffic.`
-        : `${profiles[vehicle.kind].label} ${vehicle.id + 1} is waiting for a safe gap before the closure.`;
+    if (needsClosureMerge && !best && !vehicle.waitingForMerge) {
+      state.eventText = `${profiles[vehicle.kind].label} ${vehicle.id + 1} is waiting for a safe gap before the closure.`;
     }
-    vehicle.waitingForMerge = (needsClosureMerge || leaderIsHalted) && !best;
+    vehicle.waitingForMerge = needsClosureMerge && !best;
     return best;
   }
 
@@ -929,12 +909,21 @@
         vehicle.speed = 0;
         vehicle.acceleration = 0;
         vehicle.position = vehicle.previousPosition;
-        vehicle.previousLateralPositionM = vehicle.lateralPositionM;
+        vehicle.lateralPositionM = vehicle.previousLateralPositionM;
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
         vehicle.lateralChangeElapsed = 0;
+        vehicle.previousLateralChangeElapsed = 0;
+        vehicle.laneChangeFrom = null;
+        vehicle.laneChangeElapsed = 0;
+        vehicle.previousLaneChangeElapsed = 0;
+        vehicle.lateralSpeedMps = 0;
         vehicle.passingTargetId = null;
+        vehicle.passedTarget = false;
+        vehicle.passedTargetTime = null;
         vehicle.waitingForMerge = false;
+        vehicle.returnLane = null;
+        vehicle.returnLateralPositionM = null;
       }
       vehicle.cooldown = Math.max(0, vehicle.cooldown - 1);
       vehicle.previousLateralPositionM = vehicle.lateralPositionM;
