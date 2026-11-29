@@ -459,6 +459,7 @@
         }
       }
     }
+    const haltedTarget = leaderIsHalted ? currentLeader : null;
     for (const lane of [vehicle.lane - 1, vehicle.lane + 1]) {
       if (lane < 0 || lane > 1 || !laneOpenFor(world, vehicle, lane)) continue;
       const laneClosesAhead = barrierBlocksLane(world, lane)
@@ -469,14 +470,14 @@
       for (const lateralPositionM of lateralTrackPositions(vehicle, lane)) {
         const { leader, follower } = laneNeighbors(
           world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
-          null, passTarget.id
+          null, haltedTarget?.id ?? passTarget.id
         );
         if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
-          LANE_CHANGE_DURATION, passTarget.id)
+          LANE_CHANGE_DURATION, haltedTarget?.id ?? passTarget.id)
           || !safeGaps(
             vehicle, leader, follower,
-            needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
-            passTarget.id
+            (needsClosureMerge || leaderIsHalted) ? 0.5 : SAFE_FOLLOWER_DECELERATION,
+            haltedTarget?.id ?? passTarget.id
           )) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
