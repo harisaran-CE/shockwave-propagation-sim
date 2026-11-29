@@ -172,7 +172,7 @@
     if (!leader) return unconstrainedCeiling;
     const gap = Math.max(0, leader.position - leader.length / 2
       - vehicle.position - vehicle.length / 2);
-    if (leader.kind === 'barrier') {
+    if (leader.kind === 'barrier' || isHaltRequested(leader)) {
       const available = Math.max(0, gap - vehicle.minimumGap);
       const responseTime = vehicle.headway + vehicle.reaction;
       const discriminant = responseTime ** 2 + 2 * available / vehicle.deceleration;
@@ -292,7 +292,7 @@
       speed * vehicle.headway
         + speed * closing / (2 * Math.sqrt(vehicle.accelerationLimit * vehicle.deceleration))
     );
-    if (leader.kind === 'barrier') {
+    if (leader.kind === 'barrier' || isHaltRequested(leader)) {
       const comfortableStopDistance = vehicle.minimumGap
         + speed * (vehicle.headway + vehicle.reaction)
         + speed ** 2 / (2 * vehicle.deceleration);
@@ -308,7 +308,7 @@
     vehicle, leader, follower, maxFollowerDeceleration = SAFE_FOLLOWER_DECELERATION,
     ignoredLeaderId = null
   ) {
-    if (leader && leader.id === ignoredLeaderId) leader = null;
+    if (leader && leader.id === ignoredLeaderId && !isHaltRequested(leader)) leader = null;
     if (leader) {
       const frontGap = leader.position - leader.length / 2 - vehicle.position - vehicle.length / 2;
       const closing = Math.max(0, vehicle.speed - leader.speed);
