@@ -234,7 +234,8 @@
   ) {
     const startLateralPositionM = vehicle.lateralPositionM;
     const dist = Math.abs(targetLateralPositionM - startLateralPositionM);
-    const effectiveDuration = vehicle.speed < 0.5 ? Math.max(duration, dist / 1.0) : duration;
+    const stoppedPullout = vehicle.speed < 0.5;
+    const effectiveDuration = stoppedPullout ? Math.max(duration, dist / 1.0) : duration;
     const sampleCount = Math.max(12, Math.ceil(effectiveDuration / 0.05));
     for (let sampleIndex = 0; sampleIndex <= sampleCount; sampleIndex += 1) {
       const progress = sampleIndex / sampleCount;
@@ -244,11 +245,11 @@
         + (targetLateralPositionM - startLateralPositionM) * eased;
       if (lateralPosition - vehicle.width / 2 < -LANE_WIDTH_M / 2
         || lateralPosition + vehicle.width / 2 > 1.5 * LANE_WIDTH_M) return false;
-      const longitudinalPosition = vehicle.position + vehicle.speed * elapsed;
+      const longitudinalPosition = vehicle.position + (stoppedPullout ? 0 : vehicle.speed * elapsed);
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
         if (other.id === passingTargetId && !isHaltRequested(other)) continue;
-        const otherLongitudinalPosition = other.position + other.speed * elapsed;
+        const otherLongitudinalPosition = other.position + ((stoppedPullout && (other.speed || 0) < 0.5) ? 0 : other.speed * elapsed);
         let otherLateralPositionM = other.lateralPositionM;
         if (other.lateralChangeFromM !== null) {
           const otherProgress = Math.min(
@@ -264,8 +265,8 @@
           - (other.length + vehicle.length) / 2;
         if (lateralGap < LATERAL_CLEARANCE_M
           && longitudinalGap < LATERAL_CLEARANCE_M) {
-          const stoppedPullout = vehicle.speed < 0.5 && (other.speed || 0) < 0.5;
-          if (stoppedPullout) {
+          const otherStopped = (other.speed || 0) < 0.5;
+          if (stoppedPullout && otherStopped) {
             const vFront = longitudinalPosition + vehicle.length / 2;
             const vRear = longitudinalPosition - vehicle.length / 2;
             const oFront = otherLongitudinalPosition + other.length / 2;
@@ -276,6 +277,7 @@
             const nowAhead = vRear >= oRear - 0.5;
             const noLongitudinalPenetration = (startedBehind && nowBehind) || (startedAhead && nowAhead);
             if (noLongitudinalPenetration) continue;
+            if (!isHaltRequested(other)) continue;
           }
           return false;
         }
