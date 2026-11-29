@@ -849,7 +849,7 @@
           - (leader.id < 0 ? vehicle.minimumGap : 0);
         const maximum = Math.max(
           vehicle.position,
-          physicalMaximum - (leader.id >= 0 ? vehicle.minimumGap : 0)
+          physicalMaximum - (leader.id >= 0 ? LATERAL_CLEARANCE_M : 0)
         );
         if (position > maximum) {
           // Reduce speed before clamping position so the next step stays consistent.
