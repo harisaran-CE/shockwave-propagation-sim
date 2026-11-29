@@ -204,6 +204,7 @@
       lateralPositionM, previousLateralPositionM: lateralPositionM, lateralSpeedMps: 0,
       lateralChangeFromM: null, lateralChangeTargetM: null,
       lateralChangeElapsed: 0, previousLateralChangeElapsed: 0,
+      lastLateralFromM: null, lastLateralTargetM: null, lastLateralCompletedTime: -Infinity,
       previousPosition: position, acceleration: 0, requestedSpeedKmh: null
     };
   }
@@ -471,7 +472,19 @@
         }
         const gain = idm(vehicle, leader) - currentAcceleration;
         const score = gain - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
-        if (gain >= MIN_LANE_GAIN
+        const recentReverse = (state.time - (vehicle.lastLateralCompletedTime || -Infinity)) < 4.0
+          && vehicle.lastLateralFromM !== null
+          && vehicle.lastLateralTargetM !== null
+          && Math.abs(lateralPositionM - vehicle.lastLateralFromM) < 0.15
+          && Math.abs(vehicle.lateralPositionM - vehicle.lastLateralTargetM) < 0.15
+          && vehicle.speed < 1.0;
+        if (recentReverse) continue;
+        const stoppedEscape = vehicle.speed < 0.5
+          && leader
+          && !isHaltRequested(leader)
+          && leader.speed < 1.0
+          && gain >= -1.5;
+        if ((gain >= MIN_LANE_GAIN || stoppedEscape)
           && (!best || score > best.score)) {
           best = {
             vehicle, lane: vehicle.lane, lateralPositionM, gain, score, returning: false,
@@ -507,7 +520,12 @@
         const decisionGain = needsClosureMerge ? closureGain : (blockedBySlowLeader ? Math.max(gain, MIN_LANE_GAIN) : gain);
         const score = decisionGain
           - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
-        if ((needsClosureMerge || blockedBySlowLeader || gain >= MIN_LANE_GAIN)
+        const stoppedEscape = !needsClosureMerge && vehicle.speed < 0.5
+          && leader
+          && !isHaltRequested(leader)
+          && leader.speed < 1.0
+          && gain >= -1.5;
+        if ((needsClosureMerge || blockedBySlowLeader || gain >= MIN_LANE_GAIN || stoppedEscape)
           && (!best || score > best.score)) {
           best = {
             vehicle, lane, lateralPositionM,
@@ -991,14 +1009,12 @@
           vehicle.lateralChangeTargetM = null;
           vehicle.lateralChangeElapsed = vehicle.lateralChangeDuration;
           if (completedFromM !== null) {
+            const isReversal = vehicle.lastLateralTargetM !== null
+              && Math.abs(completedTargetM - vehicle.lastLateralFromM) < 0.15
+              && Math.abs(completedFromM - vehicle.lastLateralTargetM) < 0.15;
             vehicle.lastLateralFromM = completedFromM;
             vehicle.lastLateralTargetM = completedTargetM;
             vehicle.lastLateralCompletedTime = state.time;
-            const isReversal = vehicle.prevCompletedLateralTargetM !== null
-              && Math.abs(completedTargetM - vehicle.prevCompletedLateralFromM) < 0.15
-              && Math.abs(completedFromM - vehicle.prevCompletedLateralTargetM) < 0.15;
-            vehicle.prevCompletedLateralFromM = completedFromM;
-            vehicle.prevCompletedLateralTargetM = completedTargetM;
             if (isReversal && vehicle.speed < 0.8) {
               vehicle.cooldown = Math.max(vehicle.cooldown, 60);
             }
