@@ -245,7 +245,7 @@
       const longitudinalPosition = vehicle.position + vehicle.speed * elapsed;
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
-        if (other.id === passingTargetId) continue;
+        if (other.id === passingTargetId && !isHaltRequested(other)) continue;
         const otherLongitudinalPosition = other.position + other.speed * elapsed;
         let otherLateralPositionM = other.lateralPositionM;
         if (other.lateralChangeFromM !== null) {
