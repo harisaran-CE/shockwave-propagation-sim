@@ -185,11 +185,10 @@
   }
 
   function tryCooperativeYield(world, state, vehicle, targetLane, targetLateralPositionM, duration) {
-    if (vehicle.speed >= 0.5) return false;
+    if (vehicle.speed >= 0.8) return false;
     const blockers = getBlockingVehicles(world, state.vehicles, vehicle, targetLateralPositionM, duration)
-      .filter(o => !isHaltRequested(o) && (o.speed || 0) <= 0.8 && o.lateralChangeFromM === null);
-    if (blockers.length === 0 || blockers.length > 3) return false;
-    // ensure no halted blockers in the path
+      .filter(o => !isHaltRequested(o) && (o.speed || 0) <= 1.0 && o.lateralChangeFromM === null);
+    if (blockers.length === 0 || blockers.length > 4) return false;
     const allBlockers = getBlockingVehicles(world, state.vehicles, vehicle, targetLateralPositionM, duration);
     if (allBlockers.some(b => isHaltRequested(b))) return false;
     const yields = [];
@@ -207,11 +206,11 @@
 
   function tryGlobalQueueRelax(world, state) {
     const movers = state.vehicles
-      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 8)
+      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 5)
       .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
     let moves = 0;
     for (const v of movers) {
-      if (moves >= 8) break;
+      if (moves >= 12) break;
       const wasChanging = v.lateralChangeFromM !== null;
       const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, lane: v.lane, lcFrom: v.laneChangeFrom, lcElapsed: v.laneChangeElapsed };
       if (wasChanging) { v.lateralChangeFromM = null; v.lateralChangeTargetM = null; v.lateralChangeElapsed = 0; }
@@ -219,11 +218,8 @@
       let moved = false;
       for (const lane of lanes) {
         const candidates = lateralTrackPositions(v, lane, state.vehicles, world)
-          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08 || lane !== v.lane)
-          .sort((a, b) => {
-            const da = Math.abs(a - v.lateralPositionM), db = Math.abs(b - v.lateralPositionM);
-            return da - db;
-          });
+          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.05 || lane !== v.lane)
+          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
         for (const lat of candidates) {
           const backup = snapshotYields(state.vehicles);
           const ok = lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)
@@ -235,10 +231,10 @@
               v.lateralChangeFromM = v.lateralPositionM;
               v.lateralChangeTargetM = lat;
               v.lateralChangeElapsed = 0;
-              v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
+              v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.4);
               v.cooldown = 0;
               v.lateralStallSteps = 0;
-              v.stuckSteps = Math.max(0, (v.stuckSteps || 0) - 20);
+              v.stuckSteps = Math.max(0, (v.stuckSteps || 0) - 10);
               clearYieldBackups(state.vehicles);
               moved = true; moves++;
               break;
