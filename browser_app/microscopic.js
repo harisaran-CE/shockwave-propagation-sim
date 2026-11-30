@@ -5,7 +5,7 @@
   const S = window.FlowlineSim;
   const {
     ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, SIM_CONFIG, STEP,
-    SPEED_TARGET_OPTIONS_KMH, SPEED_TARGET_SOFT_LIMIT_MARGIN_KMH, profiles
+    SPEED_TARGET_OPTIONS_KMH, profiles
   } = S;
   const $ = (id) => document.getElementById(id);
   const canvas = $('microRoad');
@@ -105,7 +105,6 @@
   function createState() { return S.createState(currentWorld()); }
   function barrierBlocksLane(lane) { return S.barrierBlocksLane(currentWorld(), lane); }
   function vehicleLeader(vehicle) { return S.vehicleLeader(currentWorld(), state.vehicles, vehicle); }
-  function safeSpeedFor(vehicle) { return S.safeSpeedFor(currentWorld(), state.vehicles, vehicle); }
   function metricsSnapshot() { return S.metricsSnapshot(currentWorld(), state); }
   function riskSnapshot(snapshot = metricsSnapshot()) {
     return S.riskIndex(appModel.risk, snapshot, state.crashes.length);
@@ -141,10 +140,7 @@
     const selected = state.vehicles.filter((vehicle) => selectedVehicleIds.has(vehicle.id));
     return SPEED_TARGET_OPTIONS_KMH.map((speed) => ({
       speed,
-      available: selected.length > 0 && selected.every((vehicle) =>
-        speed <= safeSpeedFor(vehicle) + 0.1
-          && speed <= vehicle.desiredSpeed * 3.6 + SPEED_TARGET_SOFT_LIMIT_MARGIN_KMH
-      )
+      available: selected.length > 0
     }));
   }
 
@@ -361,10 +357,9 @@
     }
     ui.applySpeedCap.disabled = !options.some((option) => option.available)
       || ui.selectedSpeedCap.selectedOptions[0]?.disabled;
-    const minSafeSpeed = Math.min(...selected.map(safeSpeedFor));
     ui.speedAvailability.textContent = speedEditActive
       ? 'Edit mode active - playback is slowed to 0.5x while you adjust the requested speed.'
-      : `Requested speed can reach ${minSafeSpeed.toFixed(0)} km/h safely from the selected vehicle${selected.length > 1 ? 's' : ''} forward view; distance rules still take priority. 0 km/h halts the selected vehicle.`;
+      : `All speed levels are available for the selected vehicle${selected.length > 1 ? 's' : ''}; following and distance rules still take priority. 0 km/h halts the selection.`;
     ui.cancelSpeedCap.hidden = !speedEditActive;
   }
 
