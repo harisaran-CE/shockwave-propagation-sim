@@ -9,17 +9,12 @@ import * as THREE from './vendor/three.module.min.js';
   const view3d = document.getElementById('microView3d');
   if (!canvas || !roadWrap || !view2d || !view3d) return;
 
-  const SIM = window.FlowlineSim || {};
-  const ROAD_LENGTH = SIM.ROAD_LENGTH || 500;
-  const LANE_WIDTH_M = SIM.LANE_WIDTH_M || 4; // simulation truth
-  const SUBLANE_COUNT = SIM.SUBLANE_COUNT || 4;
+  const { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT } = window.FlowlineSim;
   const LANE_COUNT = 2;
-  const VISUAL_LANE_WIDTH = 10.0; // 3D-only visual spacing for readability
-  const VISUAL_ROAD_WIDTH = LANE_COUNT * VISUAL_LANE_WIDTH;
-  const VISUAL_ROAD_MIN_Z = -VISUAL_LANE_WIDTH / 2;
-  const VISUAL_ROAD_MAX_Z = VISUAL_ROAD_MIN_Z + VISUAL_ROAD_WIDTH;
-  const VISUAL_ROAD_CENTER_Z = (VISUAL_ROAD_MIN_Z + VISUAL_ROAD_MAX_Z) / 2;
-  const visualZ = (simZ) => (simZ / LANE_WIDTH_M) * VISUAL_LANE_WIDTH;
+  const ROAD_WIDTH = LANE_COUNT * LANE_WIDTH_M;
+  const ROAD_MIN_Z = -LANE_WIDTH_M / 2;
+  const ROAD_MAX_Z = ROAD_MIN_Z + ROAD_WIDTH;
+  const ROAD_CENTER_Z = (ROAD_MIN_Z + ROAD_MAX_Z) / 2;
   const TOP_FRUSTUM_WIDTH = 115;
 
   const PALETTES = {
@@ -135,25 +130,25 @@ import * as THREE from './vendor/three.module.min.js';
 
     // Shoulder/verge base: top at y=0.00
     const shoulder = new THREE.Mesh(
-      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, VISUAL_ROAD_WIDTH + 16),
+      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, ROAD_WIDTH + 16),
       material(0xB6C0C8, 0.96)
     );
-    shoulder.position.set(ROAD_LENGTH / 2, -0.02, VISUAL_ROAD_CENTER_Z);
+    shoulder.position.set(ROAD_LENGTH / 2, -0.02, ROAD_CENTER_Z);
     shoulder.receiveShadow = true;
     roadGroup.add(shoulder);
 
     // Dark asphalt: top at y=0.05, narrower than shoulder
     const asphalt = new THREE.Mesh(
-      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, VISUAL_ROAD_WIDTH),
+      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, ROAD_WIDTH),
       new THREE.MeshStandardMaterial({ map: makeAsphaltTexture(), roughness: 0.92, metalness: 0.02 })
     );
-    asphalt.position.set(ROAD_LENGTH / 2, 0.03, VISUAL_ROAD_CENTER_Z);
+    asphalt.position.set(ROAD_LENGTH / 2, 0.03, ROAD_CENTER_Z);
     asphalt.receiveShadow = true;
     roadGroup.add(asphalt);
 
     // Outer edge lines: y=0.065, solid white
     const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false });
-    for (const z of [VISUAL_ROAD_MIN_Z, VISUAL_ROAD_MAX_Z]) {
+    for (const z of [ROAD_MIN_Z, ROAD_MAX_Z]) {
       const g = new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0.065, z), new THREE.Vector3(ROAD_LENGTH, 0.065, z)
       ]);
@@ -165,7 +160,7 @@ import * as THREE from './vendor/three.module.min.js';
       color: 0xffffff, transparent: true, opacity: 0.9, dashSize: 3.0, gapSize: 3.0, depthWrite: false
     });
     const centerGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0.065, VISUAL_ROAD_CENTER_Z), new THREE.Vector3(ROAD_LENGTH, 0.065, VISUAL_ROAD_CENTER_Z)
+      new THREE.Vector3(0, 0.065, ROAD_CENTER_Z), new THREE.Vector3(ROAD_LENGTH, 0.065, ROAD_CENTER_Z)
     ]);
     const centerLine = new THREE.Line(centerGeo, centerMat);
     centerLine.computeLineDistances();
@@ -176,9 +171,9 @@ import * as THREE from './vendor/three.module.min.js';
       color: 0x94a3b8, transparent: true, opacity: 0.22, dashSize: 0.35, gapSize: 1.65, depthWrite: false
     });
     for (let lane = 0; lane < LANE_COUNT; lane += 1) {
-      const laneCenter = lane * VISUAL_LANE_WIDTH;
+      const laneCenter = lane * LANE_WIDTH_M;
       for (let track = 1; track < SUBLANE_COUNT; track += 1) {
-        const z = laneCenter - VISUAL_LANE_WIDTH / 2 + (VISUAL_LANE_WIDTH * track) / SUBLANE_COUNT;
+        const z = laneCenter - LANE_WIDTH_M / 2 + (LANE_WIDTH_M * track) / SUBLANE_COUNT;
         const g = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0.065, z), new THREE.Vector3(ROAD_LENGTH, 0.065, z)
         ]);
@@ -196,7 +191,7 @@ import * as THREE from './vendor/three.module.min.js';
     const poleMat = material(0x9AA6B0, 0.65, 0, 0.1);
     for (let i = 0; i < 16; i += 1) {
       const x = 15 + i * 32;
-      for (const z of [VISUAL_ROAD_MIN_Z - 2.6, VISUAL_ROAD_MAX_Z + 2.6]) {
+      for (const z of [ROAD_MIN_Z - 2.6, ROAD_MAX_Z + 2.6]) {
         const pole = new THREE.Mesh(poleGeometry, poleMat);
         pole.position.set(x, 0.45, z);
         pole.receiveShadow = true;
@@ -230,13 +225,9 @@ import * as THREE from './vendor/three.module.min.js';
       return;
     }
 
-    const laneRanges = scenario === 'closure'
-      ? [[VISUAL_ROAD_MIN_Z, VISUAL_ROAD_MAX_Z]]
-      : [closedLane === 1 ? [VISUAL_LANE_WIDTH - VISUAL_LANE_WIDTH / 2, VISUAL_ROAD_MAX_Z] : [VISUAL_ROAD_MIN_Z, VISUAL_LANE_WIDTH / 2]];
-    // lane 0 sim => visual [ -5,5 ], lane 1 sim => [5,15]
     const normalized = scenario === 'closure'
-      ? [[VISUAL_ROAD_MIN_Z, VISUAL_ROAD_MAX_Z]]
-      : (Number(closedLane) === 1 ? [[VISUAL_LANE_WIDTH / 2, VISUAL_ROAD_MAX_Z]] : [[VISUAL_ROAD_MIN_Z, VISUAL_LANE_WIDTH / 2]]);
+      ? [[ROAD_MIN_Z, LANE_WIDTH_M / 2], [LANE_WIDTH_M / 2, ROAD_MAX_Z]]
+      : (Number(closedLane) === 1 ? [[LANE_WIDTH_M / 2, ROAD_MAX_Z]] : [[ROAD_MIN_Z, LANE_WIDTH_M / 2]]);
 
     for (const [zMin, zMax] of normalized) {
       const width = zMax - zMin;
@@ -245,7 +236,7 @@ import * as THREE from './vendor/three.module.min.js';
       const postL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.2, 0.18), postMat);
       postL.position.set(0, 0.6, centerZ - width / 2 + 0.25);
       const postR = postL.clone(); postR.position.z = centerZ + width / 2 - 0.25;
-      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, width - 0.5), material(0xe5a34d));
+      const board = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, width), material(0xe5a34d));
       board.position.set(0, 1.05, centerZ);
       barrierGroup.add(postL, postR, board);
 
@@ -265,9 +256,9 @@ import * as THREE from './vendor/three.module.min.js';
 
     glowMaterial = new THREE.MeshBasicMaterial({ color: 0xffb52e, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending });
     const amber = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), glowMaterial);
-    amber.position.set(-0.2, 1.45, VISUAL_ROAD_CENTER_Z);
+    amber.position.set(-0.2, 1.45, ROAD_CENTER_Z);
     if (scenario === 'partial') {
-      amber.position.z = Number(closedLane) === 1 ? (VISUAL_LANE_WIDTH / 2 + VISUAL_ROAD_MAX_Z) / 2 : (VISUAL_ROAD_MIN_Z + VISUAL_LANE_WIDTH / 2) / 2;
+      amber.position.z = Number(closedLane) === 1 ? (LANE_WIDTH_M / 2 + ROAD_MAX_Z) / 2 : (ROAD_MIN_Z + LANE_WIDTH_M / 2) / 2;
     }
     barrierGroup.add(amber);
     barrierGroup.visible = true;
@@ -531,26 +522,29 @@ import * as THREE from './vendor/three.module.min.js';
       const sz = vehicle.width / base.width;
       const sy = (TARGET_HEIGHT[vehicle.kind] || base.height || 1.5) / (base.height || 1.5);
       g.scale.set(sx, sy, sz);
+      for (const wheel of g.userData.wheels || []) {
+        for (const part of wheel.children) part.scale.set(1, 1, sx / sy);
+      }
 
       // No smoothing lag on first frame for this id or after reset.
       const hasPrev = prevLateral.has(vehicle.id);
       const prev = hasPrev ? prevLateral.get(vehicle.id) : vehicle.lateralPositionM;
-      const lateralSmooth = hasPrev ? prev + (vehicle.lateralPositionM - prev) * Math.min(1, delta * 8) : vehicle.lateralPositionM;
+      const lateralSmooth = vehicle.lateralPositionM;
       prevLateral.set(vehicle.id, lateralSmooth);
-      const visualLateral = visualZ(lateralSmooth);
+      const visualLateral = vehicle.lateralPositionM;
 
       // Dynamic steering yaw, body roll, turn signals
       const prevVisualZ = g.userData.prevVisualZ ?? visualLateral;
       const vz = (visualLateral - prevVisualZ) / Math.max(delta, 1e-3);
       g.userData.prevVisualZ = visualLateral;
-      const targetYaw = Math.max(-0.28, Math.min(0.28, -Math.atan2(vz, Math.max(vehicle.speed, 3.0))));
+      const targetYaw = 0;
       const yawDamp = 1 - Math.exp(-10 * delta);
       g.userData.yaw = (g.userData.yaw ?? 0) + (targetYaw - (g.userData.yaw ?? 0)) * yawDamp;
-      const pitch = Math.max(-0.03, Math.min(0.03, -(vehicle.acceleration || 0) * 0.008));
+      const pitch = 0;
       g.rotation.y = g.userData.yaw;
       g.rotation.x = pitch;
-      g.rotation.z = Math.max(-0.05, Math.min(0.05, vz * 0.025));
-      g.position.set(vehicle.position, 0.05, visualLateral);
+      g.rotation.z = 0;
+      g.position.set(vehicle.position, 0.05, vehicle.lateralPositionM);
 
       for (const fw of g.userData.frontWheels || []) fw.rotation.y = targetYaw * 1.4;
       const blinkOn = Math.abs(vz) > 0.15 && Math.floor(performance.now() / 200) % 2 === 0;
@@ -576,7 +570,7 @@ import * as THREE from './vendor/three.module.min.js';
     const selected = frame.vehicles.find((vehicle) => frame.selectedVehicleIds.includes(vehicle.id));
     if (selected) {
       const selLat = prevLateral.has(selected.id) ? prevLateral.get(selected.id) : selected.lateralPositionM;
-      const visualSelLat = visualZ(selLat);
+      const visualSelLat = selLat;
       selectedOutline.visible = true;
       selectedOutline.position.set(selected.position, 0.07, visualSelLat);
       selectedOutline.scale.set(Math.max(1.2, selected.length / 2 + 0.3), 1, Math.max(0.9, selected.width / 2 + 0.2));
@@ -637,7 +631,7 @@ import * as THREE from './vendor/three.module.min.js';
       trail.scale.x = Math.min(8, 1.2 + speed / 16);
       trail.rotation.x = -Math.PI / 2;
       const lat = prevLateral.has(vehicle.id) ? prevLateral.get(vehicle.id) : vehicle.lateralPositionM;
-      trail.position.set(vehicle.position - Math.min(4, 1.5 + speed / 35), 0.045, visualZ(lat));
+      trail.position.set(vehicle.position - Math.min(4, 1.5 + speed / 35), 0.045, lat);
       trail.visible = true;
     });
   }
@@ -664,14 +658,14 @@ import * as THREE from './vendor/three.module.min.js';
   function updateCamera(delta) {
     const selected = frame?.vehicles?.find((vehicle) => frame.selectedVehicleIds.includes(vehicle.id));
     const lookX = selected ? selected.position : ROAD_LENGTH * 0.45;
-    const lookZ = selected ? visualZ(selected.lateralPositionM) : VISUAL_ROAD_CENTER_Z;
+    const lookZ = selected ? selected.lateralPositionM : ROAD_CENTER_Z;
 
     if (currentMode === 'top') {
       camera = orthoCamera;
       const followX = selected ? selected.position : topPanX;
       topPanX = Math.max(TOP_FRUSTUM_WIDTH / 2, Math.min(ROAD_LENGTH - TOP_FRUSTUM_WIDTH / 2, followX));
       const x = topPanX;
-      const z = VISUAL_ROAD_CENTER_Z;
+      const z = ROAD_CENTER_Z;
       camera.position.set(x, 280, z);
       camera.up.set(0, 0, -1);
       camera.lookAt(x, 0, z);
@@ -689,7 +683,7 @@ import * as THREE from './vendor/three.module.min.js';
     if (currentMode === 'chase') {
       const lead = selected || frame?.vehicles?.slice().sort((a, b) => b.position - a.position)[0];
       if (lead) {
-        const selZ = visualZ(lead.lateralPositionM);
+        const selZ = lead.lateralPositionM;
         const target = new THREE.Vector3(lead.position + 20, 0.5, selZ);
         const desiredPosition = new THREE.Vector3(lead.position - cameraDistance, 26, selZ + 34);
         const blend = 1 - Math.pow(0.0008, Math.min(delta, 0.05));
@@ -702,7 +696,7 @@ import * as THREE from './vendor/three.module.min.js';
     }
 
     if (currentMode === 'orbit') {
-      const target = new THREE.Vector3(cameraTarget.x || ROAD_LENGTH / 2, 0, cameraTarget.z || VISUAL_ROAD_CENTER_Z);
+      const target = new THREE.Vector3(cameraTarget.x || ROAD_LENGTH / 2, 0, cameraTarget.z || ROAD_CENTER_Z);
       const desiredPosition = new THREE.Vector3(
         target.x + Math.cos(orbitAngle) * cameraDistance,
         36 + cameraDistance * orbitPitch * 0.35,
@@ -718,8 +712,8 @@ import * as THREE from './vendor/three.module.min.js';
 
     // cinematic
     const t = performance.now() * 0.00005;
-    const target = new THREE.Vector3(lookX + Math.sin(t) * 40, 0.4, VISUAL_ROAD_CENTER_Z);
-    const desiredPosition = new THREE.Vector3(target.x - 95, 42, VISUAL_ROAD_MAX_Z + 40);
+    const target = new THREE.Vector3(lookX + Math.sin(t) * 40, 0.4, ROAD_CENTER_Z);
+    const desiredPosition = new THREE.Vector3(target.x - 95, 42, ROAD_MAX_Z + 40);
     const blend = 1 - Math.pow(0.0008, Math.min(delta, 0.05));
     cameraPosition.lerp(desiredPosition, blend);
     cameraTarget.lerp(target, blend);
@@ -888,7 +882,7 @@ import * as THREE from './vendor/three.module.min.js';
     perspCamera.updateProjectionMatrix();
 
     const frustumWidth = currentMode === 'top' ? TOP_FRUSTUM_WIDTH : ROAD_LENGTH + 30;
-    const frustumHeight = Math.max(VISUAL_ROAD_WIDTH + 24, frustumWidth / aspect);
+    const frustumHeight = Math.max(ROAD_WIDTH + 24, frustumWidth / aspect);
     orthoCamera.left = -frustumWidth / 2;
     orthoCamera.right = frustumWidth / 2;
     orthoCamera.top = frustumHeight / 2;
@@ -1042,7 +1036,7 @@ import * as THREE from './vendor/three.module.min.js';
           }
           return null;
         },
-        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, LANE_COUNT, VISUAL_LANE_WIDTH, VISUAL_ROAD_WIDTH, VISUAL_ROAD_MIN_Z, VISUAL_ROAD_MAX_Z, VISUAL_ROAD_CENTER_Z, TOP_FRUSTUM_WIDTH }
+        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, LANE_COUNT, ROAD_WIDTH, ROAD_MIN_Z, ROAD_MAX_Z, ROAD_CENTER_Z, TOP_FRUSTUM_WIDTH }
       };
       const panel3d = canvas.closest('.viewport-panel');
       if ('ResizeObserver' in window && panel3d) new ResizeObserver(() => { resize(); syncToPanelVisibility(); }).observe(panel3d);
