@@ -130,7 +130,7 @@ import * as THREE from './vendor/three.module.min.js';
 
     // Shoulder/verge base: top at y=0.00
     const shoulder = new THREE.Mesh(
-      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, ROAD_WIDTH + 16),
+      new THREE.BoxGeometry(ROAD_LENGTH, 0.04, ROAD_WIDTH + 4),
       material(0xB6C0C8, 0.96)
     );
     shoulder.position.set(ROAD_LENGTH / 2, -0.02, ROAD_CENTER_Z);
@@ -168,7 +168,7 @@ import * as THREE from './vendor/three.module.min.js';
 
     // Sublane guide lines: subtle dotted, low opacity
     const sublaneMat = new THREE.LineDashedMaterial({
-      color: 0x94a3b8, transparent: true, opacity: 0.22, dashSize: 0.35, gapSize: 1.65, depthWrite: false
+      color: 0x94a3b8, transparent: true, opacity: 0.08, dashSize: 0.18, gapSize: 2.2, depthWrite: false
     });
     for (let lane = 0; lane < LANE_COUNT; lane += 1) {
       const laneCenter = lane * LANE_WIDTH_M;
