@@ -167,20 +167,35 @@ import * as THREE from './vendor/three.module.min.js';
     centerLine.computeLineDistances();
     roadGroup.add(centerLine);
 
-    // Three internal guides divide each 4 m lane into four 1 m sublanes.
-    const sublaneMat = new THREE.LineDashedMaterial({
-      color: 0x94a3b8, transparent: true, opacity: 0.42, dashSize: 0.35, gapSize: 1.65, depthWrite: false
+    // Three visible dashed guides divide each 4 m lane into four 1 m sublanes.
+    // Keep their spacing at the simulator's true scale while enlarging the paint.
+    const sublaneMat = new THREE.MeshBasicMaterial({
+      color: 0xb8c2cc, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide
     });
+    const sublaneDashLength = 1.2;
+    const sublaneDashGap = 1.2;
+    const sublanePaintWidth = 0.035;
     for (let lane = 0; lane < LANE_COUNT; lane += 1) {
       const laneMinZ = lane * LANE_WIDTH_M - LANE_WIDTH_M / 2;
       for (let track = 1; track < SUBLANE_COUNT; track += 1) {
         const z = laneMinZ + SUBLANE_WIDTH_M * track;
-        const g = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(0, 0.065, z), new THREE.Vector3(ROAD_LENGTH, 0.065, z)
-        ]);
-        const line = new THREE.Line(g, sublaneMat);
-        line.computeLineDistances();
-        roadGroup.add(line);
+        const dashPositions = [];
+        for (let x = 0; x < ROAD_LENGTH; x += sublaneDashLength + sublaneDashGap) {
+          const dashEnd = Math.min(x + sublaneDashLength, ROAD_LENGTH);
+          const halfWidth = sublanePaintWidth / 2;
+          dashPositions.push(
+            x, 0.066, z - halfWidth,
+            dashEnd, 0.066, z - halfWidth,
+            dashEnd, 0.066, z + halfWidth,
+            x, 0.066, z - halfWidth,
+            dashEnd, 0.066, z + halfWidth,
+            x, 0.066, z + halfWidth
+          );
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(dashPositions, 3));
+        g.computeVertexNormals();
+        roadGroup.add(new THREE.Mesh(g, sublaneMat));
       }
     }
     worldGroup.add(roadGroup);
