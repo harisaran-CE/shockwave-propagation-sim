@@ -1222,6 +1222,18 @@
           vehicle.lateralStallSteps = 0;
         } else if (vehicle.speed < 0.5) {
           vehicle.lateralStallSteps = (vehicle.lateralStallSteps || 0) + 1;
+          // try to inch to nearest clear intermediate position
+          for (let back = 1; back <= 4; back++) {
+            const p2 = Math.max(0, progress - back * 0.05);
+            const e2 = p2 * p2 * (3 - 2 * p2);
+            const cand = lateralChangeFromM + (lateralChangeTargetM - lateralChangeFromM) * e2;
+            if (Math.abs(cand - lateralPositionM) < 0.01) continue;
+            if (lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, cand, STEP, vehicle.passingTargetId)) {
+              lateralPositionM = cand;
+              lateralChangeElapsed = Math.min(changeDuration, lateralChangeElapsed + STEP * 0.25);
+              break;
+            }
+          }
         }
         if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5) {
           lateralChangeFromM = null;
