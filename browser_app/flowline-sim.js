@@ -542,9 +542,7 @@
     let best = null;
     if ((needsPass || blockedBySlowLeader) && !needsClosureMerge) {
       for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
-        if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35
-          || !lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
-            LANE_CHANGE_DURATION, passTarget.id)) continue;
+        if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35) continue;
         let { leader, follower } = laneNeighbors(
           world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
@@ -562,7 +560,8 @@
         }
         if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
-        const score = gain - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
+        const sameLaneBonus = 1.5;
+        const score = gain + sameLaneBonus - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
         const recentReverse = (state.time - (vehicle.lastLateralCompletedTime || -Infinity)) < 4.0
           && vehicle.lastLateralFromM !== null
           && vehicle.lastLateralTargetM !== null
@@ -617,7 +616,21 @@
           ? 1 + Math.max(0, (closureDecisionDistance - barrierDistance) / 20) : 0;
         const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && (currentLeader.speed < 1.0 || (currentLeader.speed < 0.5 && vehicle.speed < 0.5));
         const decisionGain = needsClosureMerge ? closureGain : (blockedBySlowLeader ? Math.max(gain, MIN_LANE_GAIN) : gain);
-        const score = decisionGain
+        const sameLanePassClear = !needsClosureMerge && (() => {
+          for (const sl of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
+            if (Math.abs(sl - vehicle.lateralPositionM) < 0.2) continue;
+            let { leader: slL, follower: slF } = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, sl, null, passTarget.id);
+            const slClear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, sl, LANE_CHANGE_DURATION, passTarget.id);
+            const slSafe = slClear && safeGaps(vehicle, slL, slF, SAFE_FOLLOWER_DECELERATION, passTarget.id);
+            if (slClear && slSafe) {
+              const slGain = idm(vehicle, slL) - currentAcceleration;
+              if (slGain >= -0.5) return true;
+            }
+          }
+          return false;
+        })();
+        const laneChangePenalty = sameLanePassClear ? 4.0 : 0.8;
+        const score = decisionGain - laneChangePenalty
           - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
         const stoppedEscape = !needsClosureMerge && vehicle.speed < 0.5
           && leader
