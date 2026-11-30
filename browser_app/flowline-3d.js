@@ -11,6 +11,7 @@ import * as THREE from './vendor/three.module.min.js';
 
   const { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT } = window.FlowlineSim;
   const LANE_COUNT = 2;
+  const SUBLANE_WIDTH_M = LANE_WIDTH_M / SUBLANE_COUNT;
   const ROAD_WIDTH = LANE_COUNT * LANE_WIDTH_M;
   const ROAD_MIN_Z = -LANE_WIDTH_M / 2;
   const ROAD_MAX_Z = ROAD_MIN_Z + ROAD_WIDTH;
@@ -166,14 +167,14 @@ import * as THREE from './vendor/three.module.min.js';
     centerLine.computeLineDistances();
     roadGroup.add(centerLine);
 
-    // Sublane guide lines: subtle dotted, low opacity
+    // Three internal guides divide each 4 m lane into four 1 m sublanes.
     const sublaneMat = new THREE.LineDashedMaterial({
-      color: 0x94a3b8, transparent: true, opacity: 0.08, dashSize: 0.18, gapSize: 2.2, depthWrite: false
+      color: 0x94a3b8, transparent: true, opacity: 0.42, dashSize: 0.35, gapSize: 1.65, depthWrite: false
     });
     for (let lane = 0; lane < LANE_COUNT; lane += 1) {
-      const laneCenter = lane * LANE_WIDTH_M;
+      const laneMinZ = lane * LANE_WIDTH_M - LANE_WIDTH_M / 2;
       for (let track = 1; track < SUBLANE_COUNT; track += 1) {
-        const z = laneCenter - LANE_WIDTH_M / 2 + (LANE_WIDTH_M * track) / SUBLANE_COUNT;
+        const z = laneMinZ + SUBLANE_WIDTH_M * track;
         const g = new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0.065, z), new THREE.Vector3(ROAD_LENGTH, 0.065, z)
         ]);
@@ -268,7 +269,6 @@ import * as THREE from './vendor/three.module.min.js';
 
   function makeVehicleGroup(kind) {
     const group = new THREE.Group();
-    const base = VEHICLE_BASE_DIMS[kind] || { length: 4, width: 1.8, height: 1.5 };
     const paint = new THREE.MeshPhysicalMaterial({
       color: COLORS[kind], roughness: 0.38, metalness: 0.22, clearcoat: 0.65, clearcoatRoughness: 0.2
     });
@@ -445,8 +445,23 @@ import * as THREE from './vendor/three.module.min.js';
     group.userData.prevVisualZ = null;
     group.visible = false;
 
+    const modelBounds = new THREE.Box3().setFromObject(group);
+    const baseDimensions = new THREE.Vector3();
+    const modelCenter = new THREE.Vector3();
+    modelBounds.getSize(baseDimensions);
+    modelBounds.getCenter(modelCenter);
+    for (const child of group.children) {
+      child.position.x -= modelCenter.x;
+      child.position.z -= modelCenter.z;
+    }
+    group.userData.baseDimensions = {
+      length: baseDimensions.x,
+      height: baseDimensions.y,
+      width: baseDimensions.z
+    };
+
     const shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(base.length * 0.92, base.width * 0.88),
+      new THREE.PlaneGeometry(baseDimensions.x * 0.92, baseDimensions.z * 0.88),
       new THREE.MeshBasicMaterial({
         map: contactShadowTexture, transparent: true, opacity: 0.32,
         depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
@@ -460,16 +475,6 @@ import * as THREE from './vendor/three.module.min.js';
 
     return group;
   }
-
-  // Raw unscaled mesh Box3 extents (meters in model space), including wheels/details.
-  // Scaling by vehicle.simDim / BASE_DIM makes rendered Box3 match sim footprint.
-  const VEHICLE_BASE_DIMS = {
-    car:        { length: 4.40, width: 2.36, height: 1.44 },
-    motorcycle: { length: 2.07, width: 0.72, height: 1.54 },
-    rickshaw:   { length: 2.70, width: 1.72, height: 1.66 },
-    bus:        { length: 11.16, width: 3.24, height: 3.07 },
-    truck:      { length: 8.63, width: 3.20, height: 2.51 }
-  };
 
   function createVehicleLayers() {
     if (!contactShadowTexture) contactShadowTexture = makeContactShadowTexture();
@@ -517,7 +522,7 @@ import * as THREE from './vendor/three.module.min.js';
       if (g.userData.paint) g.userData.paint.color.setHex(vColor);
       if (g.userData.cabPaint) g.userData.cabPaint.color.setHex(vColor);
 
-      const base = VEHICLE_BASE_DIMS[vehicle.kind] || { length: vehicle.length || 4, width: vehicle.width || 1.8 };
+      const base = g.userData.baseDimensions;
       const sx = vehicle.length / base.length;
       const sz = vehicle.width / base.width;
       const sy = (TARGET_HEIGHT[vehicle.kind] || base.height || 1.5) / (base.height || 1.5);
@@ -1036,7 +1041,7 @@ import * as THREE from './vendor/three.module.min.js';
           }
           return null;
         },
-        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, LANE_COUNT, ROAD_WIDTH, ROAD_MIN_Z, ROAD_MAX_Z, ROAD_CENTER_Z, TOP_FRUSTUM_WIDTH }
+        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, SUBLANE_WIDTH_M, LANE_COUNT, ROAD_WIDTH, ROAD_MIN_Z, ROAD_MAX_Z, ROAD_CENTER_Z, TOP_FRUSTUM_WIDTH }
       };
       const panel3d = canvas.closest('.viewport-panel');
       if ('ResizeObserver' in window && panel3d) new ResizeObserver(() => { resize(); syncToPanelVisibility(); }).observe(panel3d);
