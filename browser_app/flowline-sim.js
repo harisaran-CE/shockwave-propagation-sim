@@ -41,27 +41,27 @@
   const profiles = {
     car: {
       label: 'car', color: '#80c4a4', length: [4, 4.8], width: [1.65, 1.9],
-      desired: [10, 13.8], acceleration: [1, 2.2], deceleration: [2.5, 4.5],
+      desired: [10, 13.8], acceleration: [2.6, 3.6], deceleration: [2.5, 4.5],
       gap: [1.5, 3], headway: [0.9, 2], reaction: [0.5, 1.4]
     },
     motorcycle: {
       label: 'motorcycle', color: '#e6bb72', length: [1.8, 2.3], width: [0.65, 0.9],
-      desired: [10.5, 13.8], acceleration: [1.2, 2.8], deceleration: [2.5, 4.5],
+      desired: [10.5, 13.8], acceleration: [2.6, 3.6], deceleration: [2.5, 4.5],
       gap: [0.8, 1.8], headway: [0.7, 1.6], reaction: [0.4, 1.2]
     },
     rickshaw: {
       label: 'auto-rickshaw', color: '#d8a951', length: [2.5, 3.5], width: [1.35, 1.8],
-      desired: [8.5, 11.5], acceleration: [0.7, 1.5], deceleration: [2, 3.5],
+      desired: [8.5, 11.5], acceleration: [1.6, 2.2], deceleration: [2, 3.5],
       gap: [1.2, 2.5], headway: [1, 2.2], reaction: [0.6, 1.6]
     },
     bus: {
       label: 'bus', color: '#7cabc0', length: [9, 12], width: [2.35, 2.6],
-      desired: [7.5, 10.5], acceleration: [0.45, 1], deceleration: [1.5, 2.8],
+      desired: [7.5, 10.5], acceleration: [1.1, 1.5], deceleration: [1.5, 2.8],
       gap: [2, 4], headway: [1.5, 2.8], reaction: [0.8, 1.8]
     },
     truck: {
       label: 'truck', color: '#ac9d89', length: [7, 12], width: [2.3, 2.6],
-      desired: [7.5, 10.5], acceleration: [0.4, 1], deceleration: [1.5, 2.8],
+      desired: [7.5, 10.5], acceleration: [1.1, 1.5], deceleration: [1.5, 2.8],
       gap: [2, 4], headway: [1.5, 2.8], reaction: [0.8, 1.8]
     }
   };
@@ -88,8 +88,9 @@
   }
 
   function requestedSpeed(vehicle) {
-    return vehicle.requestedSpeedKmh === null
-      ? vehicle.desiredSpeed : vehicle.requestedSpeedKmh / 3.6;
+    const classLimit = (vehicle.classMaxSpeedKmh ?? SPEED_TARGET_MAX_KMH) / 3.6;
+    return Math.min(classLimit, vehicle.requestedSpeedKmh === null
+      ? vehicle.desiredSpeed : vehicle.requestedSpeedKmh / 3.6);
   }
 
   function isHaltRequested(vehicle) {
@@ -188,17 +189,35 @@
     const provisional = { lane, width };
     const lateralTracks = lateralTrackPositions(provisional, lane);
     const lateralPositionM = lateralTracks[Math.floor(random() * lateralTracks.length)];
-    const desiredSpeed = Math.min(sample(random, profile.desired), speedLimitKmh / 3.6);
+    const aggressiveEligible = kind === 'car' || kind === 'motorcycle';
+    const band = random();
+    const aggressiveness = !aggressiveEligible || band < 0.2
+      ? sample(random, [0.05, 0.29])
+      : band < 0.7 ? sample(random, [0.3, 0.7]) : sample(random, [0.71, 1]);
+    const speedRatio = aggressiveness > 0.7
+      ? sample(random, [0.98, 1.06])
+      : aggressiveness >= 0.3 && aggressiveEligible
+        ? sample(random, [0.88, 0.98])
+        : sample(random, [0.75, 0.88]);
+    const classMaxSpeedKmh = ({ car: 130, motorcycle: 130, bus: 100, truck: 85, rickshaw: 65 })[kind];
+    const desiredSpeed = Math.min(classMaxSpeedKmh, speedLimitKmh * speedRatio) / 3.6;
+    const headway = 1.9 - aggressiveness * 1.05;
+    const reactionDelayS = 1.15 - aggressiveness * 0.65;
     return {
-      id, kind, lane, position, speed: desiredSpeed * (0.66 + random() * 0.25),
+      id, kind, lane, position, speed: desiredSpeed * (0.82 + random() * 0.16),
       length, width,
-      desiredSpeed, accelerationLimit: sample(random, profile.acceleration),
+      desiredSpeed, classMaxSpeedKmh, speedLimitMps: speedLimitKmh / 3.6,
+      speedRatio, aggressiveness,
+      accelerationLimit: sample(random, profile.acceleration),
       deceleration: sample(random, profile.deceleration), minimumGap: sample(random, profile.gap),
-      headway: sample(random, profile.headway), reaction: sample(random, profile.reaction),
+      headway, reaction: reactionDelayS, reactionDelayS,
+      lookAheadM: sample(random, [80, 140]),
+      planningHorizonM: sample(random, [60, 115]),
+      comfortDecel: sample(random, [1.8, 2.8]),
       cooldown: 0, returnLane: null, passingTargetId: null, passedTarget: false,
       passedTargetTime: null,
       waitingForMerge: false,
-      lateralChangeDuration: LANE_CHANGE_DURATION,
+      lateralChangeDuration: sample(random, [1.8, 3.0]),
       returnLateralPositionM: null,
       laneChangeFrom: null, laneChangeElapsed: 0, previousLaneChangeElapsed: 0,
       lateralPositionM, previousLateralPositionM: lateralPositionM, lateralSpeedMps: 0,
@@ -208,7 +227,8 @@
       lateralStallSteps: 0,
       stuckSteps: 0,
       lastLateralFromM: null, lastLateralTargetM: null, lastLateralCompletedTime: -Infinity,
-      previousPosition: position, acceleration: 0, requestedSpeedKmh: null
+      previousPosition: position, acceleration: 0, requestedSpeedKmh: null,
+      turnSignal: 0, steeringIntent: 0, steeringTargetLane: lane
     };
   }
 
@@ -296,23 +316,14 @@
       const longitudinalPosition = vehicle.position + (stoppedPullout ? 0 : vehicle.speed * elapsed);
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
-        if (other.id === passingTargetId && !isHaltRequested(other) && !physicalOnly) continue;
         const otherLongitudinalPosition = other.position + ((stoppedPullout && (other.speed || 0) < 0.5) ? 0 : other.speed * elapsed);
-        let otherLateralPositionM = other.lateralPositionM;
-        if (other.lateralChangeFromM !== null) {
-          const otherProgress = Math.min(
-            1, (other.lateralChangeElapsed + elapsed) / other.lateralChangeDuration
-          );
-          const otherEasedProgress = otherProgress * otherProgress * (3 - 2 * otherProgress);
-          otherLateralPositionM = other.lateralChangeFromM
-            + (other.lateralChangeTargetM - other.lateralChangeFromM) * otherEasedProgress;
-        }
-        const lateralGap = Math.abs(otherLateralPositionM - lateralPosition)
+        const lateralGap = Math.abs(other.lateralPositionM - lateralPosition)
           - (other.width + vehicle.width) / 2;
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
           - (other.length + vehicle.length) / 2;
-        const clearance = physicalOnly ? GEOMETRY_EPSILON_M : LATERAL_CLEARANCE_M;
-        if (lateralGap <= clearance && longitudinalGap <= clearance) {
+        const clearance = physicalOnly ? -GEOMETRY_EPSILON_M
+          : LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M;
+        if (lateralGap < clearance && longitudinalGap < clearance) {
           return false;
         }
       }
@@ -350,6 +361,80 @@
     );
   }
 
+  function capturePerception(state) {
+    state.perceptionHistory ??= [];
+    state.perceptionHistory.push({
+      time: state.time,
+      vehicles: new Map(state.vehicles.map((vehicle) => [vehicle.id, {
+        position: vehicle.position,
+        speed: vehicle.speed,
+        lateralPositionM: vehicle.lateralPositionM
+      }]))
+    });
+    while (state.perceptionHistory.length > 64) state.perceptionHistory.shift();
+  }
+
+  function perceivedStates(state, reactionDelayS) {
+    const targetTime = Math.max(0, state.time - reactionDelayS);
+    for (let i = state.perceptionHistory.length - 1; i >= 0; i -= 1) {
+      const snapshot = state.perceptionHistory[i];
+      if (snapshot.time > targetTime) continue;
+      return snapshot.vehicles;
+    }
+    return null;
+  }
+
+  function humanFollowingAcceleration(world, state, vehicle) {
+    const perceived = perceivedStates(state, vehicle.reactionDelayS);
+    const self = perceived?.get(vehicle.id) ?? vehicle;
+    const acceleration = vehicle.accelerationLimit * (1 - (vehicle.speed / Math.max(0.1, requestedSpeed(vehicle))) ** 4);
+    let result = acceleration;
+    const candidates = [];
+    for (const leader of state.vehicles) {
+      if (leader.id === vehicle.id) continue;
+      const physicalLateralGap = Math.abs(leader.lateralPositionM - vehicle.lateralPositionM)
+        - (vehicle.width + leader.width) / 2;
+      if (physicalLateralGap >= LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M) continue;
+      const leaderState = perceived?.get(leader.id) ?? leader;
+      const lateralGap = Math.abs(leaderState.lateralPositionM - self.lateralPositionM)
+        - (vehicle.width + leader.width) / 2;
+      const gap = leaderState.position - leader.length / 2 - self.position - vehicle.length / 2;
+      if (lateralGap < LATERAL_CLEARANCE_M && gap > 0 && gap <= vehicle.lookAheadM) {
+        candidates.push({ leader, state: leaderState, gap });
+      }
+    }
+    const barrier = barrierLeader(world, vehicle.lane, self.position);
+    if (barrier) {
+      const gap = barrier.position - vehicle.length / 2 - self.position;
+      if (gap > 0 && gap <= vehicle.lookAheadM) candidates.push({ leader: barrier, state: barrier, gap });
+    }
+    candidates.sort((a, b) => a.gap - b.gap);
+    for (const item of candidates.slice(0, 3)) {
+      const perceivedSelf = { ...vehicle, position: self.position, speed: self.speed };
+      const perceivedLeader = { ...item.leader, position: item.state.position, speed: item.state.speed };
+      result = Math.min(result, idm(perceivedSelf, perceivedLeader));
+      const closing = Math.max(0, self.speed - item.state.speed);
+      if (closing > 0.2) {
+        const requiredDecel = (self.speed ** 2 - item.state.speed ** 2) / (2 * Math.max(1, item.gap));
+        result = Math.min(result, -Math.min(vehicle.comfortDecel, Math.max(0, requiredDecel)));
+      }
+    }
+    if (vehicle.turnSignal !== 0 && vehicle.steeringTargetLane !== vehicle.lane) {
+      const targetLateral = vehicle.steeringTargetLane * LANE_WIDTH_M;
+      const { leader } = laneNeighbors(world, state.vehicles, vehicle.steeringTargetLane,
+        vehicle.position, vehicle.id, targetLateral);
+      if (leader && leader.kind !== 'barrier') {
+        const gap = leader.position - leader.length / 2 - vehicle.position - vehicle.length / 2;
+        const slotSpeed = leader.speed + Math.max(0, gap - vehicle.minimumGap)
+          / Math.max(0.8, vehicle.headway + vehicle.reactionDelayS);
+        const slotAdjustment = Math.max(-0.4, Math.min(0.4, (slotSpeed - vehicle.speed) * 0.15));
+        result = Math.max(-vehicle.deceleration,
+          Math.min(vehicle.accelerationLimit, result + slotAdjustment));
+      }
+    }
+    return result;
+  }
+
   function safeGaps(
     vehicle, leader, follower, maxFollowerDeceleration = SAFE_FOLLOWER_DECELERATION,
     ignoredLeaderId = null
@@ -384,7 +469,9 @@
     vehicle.lateralChangeTargetM = targetLateralPositionM;
     vehicle.lateralChangeElapsed = 0;
     vehicle.previousLateralChangeElapsed = 0;
-    vehicle.lateralChangeDuration = LANE_CHANGE_DURATION;
+    vehicle.turnSignal = Math.sign(targetLateralPositionM - fromLateralPositionM);
+    vehicle.steeringIntent = vehicle.turnSignal;
+    vehicle.steeringTargetLane = toLane;
     vehicle.cooldown = COOLDOWN_STEPS;
     if (returning) {
       vehicle.returnLane = null;
@@ -410,9 +497,12 @@
   }
 
   function proposalFor(world, state, vehicle) {
-    if (isHaltRequested(vehicle)) return null;
-    if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
-    if (vehicle.cooldown > 0) vehicle.cooldown = 0;
+    if (isHaltRequested(vehicle)) {
+      vehicle.turnSignal = 0;
+      vehicle.steeringIntent = 0;
+      vehicle.steeringTargetLane = vehicle.lane;
+      return null;
+    }
     if (vehicle.lateralChangeFromM !== null) {
       if (vehicle.speed < 0.5 && !vehicle.physicalPullout
         && (vehicle.lateralStallSteps || 0) > 20) {
@@ -431,6 +521,33 @@
     let { leader: currentLeader } = laneNeighbors(
       world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id
     );
+    vehicle.turnSignal = 0;
+    vehicle.steeringIntent = 0;
+    vehicle.steeringTargetLane = vehicle.lane;
+    const leaderDistance = currentLeader
+      ? currentLeader.position - currentLeader.length / 2 - vehicle.position - vehicle.length / 2
+      : Infinity;
+    const anticipatoryPass = currentLeader && currentLeader.kind !== 'barrier'
+      && currentLeader.speed < vehicle.desiredSpeed - 1.5
+      && leaderDistance <= vehicle.planningHorizonM;
+    if (anticipatoryPass) {
+      for (const lane of [vehicle.lane - 1, vehicle.lane + 1]) {
+        if (lane < 0 || lane > 1 || !laneOpenFor(world, vehicle, lane)) continue;
+        const target = lateralTrackPositions(vehicle, lane, state.vehicles, world)
+          .sort((a, b) => Math.abs(a - vehicle.lateralPositionM) - Math.abs(b - vehicle.lateralPositionM))[0];
+        if (target === undefined) continue;
+        const neighbors = laneNeighbors(world, state.vehicles, lane, vehicle.position, vehicle.id, target);
+        if (lateralPathIsClear(world, state.vehicles, vehicle, lane, target, vehicle.lateralChangeDuration)
+          && safeGaps(vehicle, neighbors.leader, neighbors.follower)) {
+          vehicle.turnSignal = Math.sign(target - vehicle.lateralPositionM);
+          vehicle.steeringIntent = vehicle.turnSignal;
+          vehicle.steeringTargetLane = lane;
+          break;
+        }
+      }
+    }
+    if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
+    if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.returnLane !== null) {
       const blockedByStoppedLeader = currentLeader
         && currentLeader.kind !== 'barrier'
@@ -512,9 +629,12 @@
     const queuedAtFullClosure = world.scenario === 'closure'
       && barrierAhead && barrierDistance <= closureDecisionDistance;
     const blockedBySlowLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier' && (currentLeader.speed < 1.0 || (currentLeader.speed < 0.5 && vehicle.speed < 0.5));
+    const catchingSlowerLeader = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
+      && currentLeader.speed < vehicle.desiredSpeed - 1.5;
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
-      && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
-      && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD) || blockedBySlowLeader);
+      && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader || anticipatoryPass)
+      && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD,
+        catchingSlowerLeader ? vehicle.planningHorizonM : 0) || blockedBySlowLeader);
     const stoppedQueuePullout = currentLeader.kind !== 'barrier'
       && currentLeader.speed < 0.5 && vehicle.speed < 0.5
       && currentLeader.width + vehicle.width + LATERAL_CLEARANCE_M > LANE_WIDTH_M;
@@ -527,12 +647,15 @@
     if ((needsPass || blockedBySlowLeader) && !needsClosureMerge && !stoppedQueuePullout) {
       for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
         if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35) continue;
+        const passTargetLateralGap = Math.abs(lateralPositionM - passTarget.lateralPositionM)
+          - (vehicle.width + passTarget.width) / 2;
+        if (passTargetLateralGap < LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M) continue;
         let { leader, follower } = laneNeighbors(
           world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
         );
         let clear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
-          LANE_CHANGE_DURATION, passTarget.id);
+          vehicle.lateralChangeDuration, passTarget.id);
         let safe = clear && safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
         if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
@@ -591,7 +714,7 @@
           for (const sl of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
             if (Math.abs(sl - vehicle.lateralPositionM) < 0.2) continue;
             const n = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, sl, null, passTarget.id);
-            const slClear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, sl, LANE_CHANGE_DURATION, passTarget.id);
+            const slClear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, sl, vehicle.lateralChangeDuration, passTarget.id);
             const slSafe = slClear && safeGaps(vehicle, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
             if (slClear && slSafe && idm(vehicle, n.leader) - currentAcceleration >= -0.5) return true;
           }
@@ -931,6 +1054,12 @@
 
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
+    const roadLimitMps = world.speedLimitKmh / 3.6;
+    for (const vehicle of state.vehicles) {
+      vehicle.speedLimitMps = roadLimitMps;
+      vehicle.desiredSpeed = Math.min(vehicle.classMaxSpeedKmh / 3.6, roadLimitMps * vehicle.speedRatio);
+    }
+    capturePerception(state);
     recordPreImpactSample(state);
     const proposals = state.vehicles.map((vehicle) => proposalFor(world, state, vehicle)).filter(Boolean);
     proposals.sort((a, b) => b.gain - a.gain || a.vehicle.id - b.vehicle.id);
@@ -940,7 +1069,7 @@
         world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
         null, proposal.targetId
       );
-      if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION,
+      if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM, vehicle.lateralChangeDuration,
         proposal.targetId, proposal.physicalPullout)
         || (!proposal.physicalPullout && !safeGaps(vehicle, leader, follower,
           SAFE_FOLLOWER_DECELERATION, proposal.targetId))) continue;
@@ -981,7 +1110,7 @@
         && passingTargetIsLaterallyClear
         ? effectiveLeader
         : detectedLeader;
-      const acceleration = idm(vehicle, leader || null);
+      const acceleration = humanFollowingAcceleration(world, state, vehicle);
       const speed = Math.max(0, Math.min(requestedSpeed(vehicle), vehicle.speed + acceleration * STEP));
       let nextSpeed = speed;
       let position = vehicle.position + (vehicle.speed + nextSpeed) * 0.5 * STEP;
@@ -1100,28 +1229,19 @@
       const lateralState = nextLateralStates.get(vehicle.id);
       if (vehicle.lateralChangeFromM !== null) {
         vehicle.previousLateralChangeElapsed = vehicle.lateralChangeElapsed;
-        const lateralSpeedCap = (vehicle.kind === 'truck' || vehicle.kind === 'bus') ? 0.9 : 1.4;
-        let targetLat = lateralState.lateralPositionM;
-        const maxDelta = lateralSpeedCap * STEP;
-        const deltaLat = targetLat - vehicle.lateralPositionM;
-        if (Math.abs(deltaLat) > maxDelta) {
-          targetLat = vehicle.lateralPositionM + Math.sign(deltaLat) * maxDelta;
-          vehicle.lateralPositionM = targetLat;
-          vehicle.lateralChangeFromM = vehicle.lateralPositionM;
-          vehicle.lateralChangeTargetM = lateralState.lateralChangeTargetM ?? vehicle.lateralChangeTargetM;
-          vehicle.lateralChangeElapsed = Math.min(vehicle.lateralChangeDuration - STEP, (lateralState.lateralChangeElapsed ?? vehicle.lateralChangeElapsed) );
-        } else {
-          vehicle.lateralPositionM = targetLat;
-          vehicle.lateralChangeElapsed = lateralState.lateralChangeElapsed;
-          vehicle.lateralChangeFromM = lateralState.lateralChangeFromM;
-          vehicle.lateralChangeTargetM = lateralState.lateralChangeTargetM;
-        }
+        vehicle.lateralPositionM = lateralState.lateralPositionM;
+        vehicle.lateralChangeElapsed = lateralState.lateralChangeElapsed;
+        vehicle.lateralChangeFromM = lateralState.lateralChangeFromM;
+        vehicle.lateralChangeTargetM = lateralState.lateralChangeTargetM;
         if (vehicle.lateralChangeTargetM !== null && Math.abs(vehicle.lateralChangeTargetM - vehicle.lateralPositionM) < 0.01) {
           const completedFromM = vehicle.lateralChangeFromM;
           const completedTargetM = vehicle.lateralChangeTargetM;
           vehicle.lateralPositionM = vehicle.lateralChangeTargetM;
           vehicle.lateralChangeFromM = null;
           vehicle.lateralChangeTargetM = null;
+          vehicle.turnSignal = 0;
+          vehicle.steeringIntent = 0;
+          vehicle.steeringTargetLane = vehicle.lane;
           vehicle.physicalPullout = false;
           vehicle.lateralChangeElapsed = vehicle.lateralChangeDuration;
           if (completedFromM !== null) {
@@ -1197,18 +1317,9 @@
       .map(([kind, lane, position], id) => createVehicle(id, kind, lane, position, random, world.speedLimitKmh))
       .filter((vehicle) => !barrierBlocksLane(world, vehicle.lane)
         || vehicle.position + vehicle.length / 2 + vehicle.minimumGap < world.barrierPositionM);
-    const ego = vehicles.find((vehicle) => vehicle.id === 2);
-    if (ego) {
-      ego.speed = Math.min(11.8, world.speedLimitKmh / 3.6);
-      ego.desiredSpeed = Math.min(13.2, world.speedLimitKmh / 3.6);
-    }
-    const slowBus = vehicles.find((vehicle) => vehicle.id === 3);
-    if (slowBus) {
-      slowBus.speed = 3.0;
-      slowBus.desiredSpeed = 8.5;
-    }
     return {
       time: 0, seed: world.seed, vehicles, overtakes: 0, laneChanges: 0, preventedContacts: 0,
+      perceptionHistory: [],
       stepCount: 0,
       exited: 0, endReached: false, entryBlockedSince: null,
       nextId: initialFleet.length, random,

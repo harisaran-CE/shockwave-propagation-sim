@@ -526,7 +526,10 @@
           length: vehicle.length,
           width: vehicle.width,
           speed: vehicle.speed,
-          acceleration: vehicle.acceleration
+          acceleration: vehicle.acceleration,
+          lateralSpeedMps: vehicle.lateralSpeedMps,
+          turnSignal: vehicle.turnSignal,
+          steeringIntent: vehicle.steeringIntent
         }))
       });
     }
@@ -1516,6 +1519,8 @@
           lateralOffset: vehicle.lateralPositionM - vehicle.lane * LANE_WIDTH_M,
           speed: vehicle.speed,
           acceleration: vehicle.acceleration,
+          turnSignal: vehicle.turnSignal,
+          steeringIntent: vehicle.steeringIntent,
           laneChange: {
             fromLane: vehicle.laneChangeFrom,
             elapsed: vehicle.laneChangeElapsed,

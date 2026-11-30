@@ -560,7 +560,10 @@ import * as THREE from './vendor/three.module.min.js';
       const prevVisualZ = g.userData.prevVisualZ ?? visualLateral;
       const vz = (visualLateral - prevVisualZ) / Math.max(delta, 1e-3);
       g.userData.prevVisualZ = visualLateral;
-      const targetYaw = 0;
+      const steeringRate = vehicle.lateralSpeedMps ?? vz;
+      const intentYaw = -(vehicle.steeringIntent || 0) * 0.08;
+      const targetYaw = Math.max(-0.2, Math.min(0.2,
+        -Math.atan2(steeringRate, Math.max(2, vehicle.speed || 0)) + intentYaw));
       const yawDamp = 1 - Math.exp(-10 * delta);
       g.userData.yaw = (g.userData.yaw ?? 0) + (targetYaw - (g.userData.yaw ?? 0)) * yawDamp;
       const pitch = 0;
@@ -570,9 +573,9 @@ import * as THREE from './vendor/three.module.min.js';
       g.position.set(vehicle.position, 0.05, vehicle.lateralPositionM);
 
       for (const fw of g.userData.frontWheels || []) fw.rotation.y = targetYaw * 1.4;
-      const blinkOn = Math.abs(vz) > 0.15 && Math.floor(performance.now() / 200) % 2 === 0;
-      const leftOn = blinkOn && vz < -0.15;
-      const rightOn = blinkOn && vz > 0.15;
+      const blinkOn = vehicle.turnSignal !== 0 && Math.floor(performance.now() / 200) % 2 === 0;
+      const leftOn = blinkOn && vehicle.turnSignal < 0;
+      const rightOn = blinkOn && vehicle.turnSignal > 0;
       for (const ind of g.userData.indicators?.left || []) { ind.material.emissiveIntensity = leftOn ? 2.2 : 0.0; ind.material.opacity = leftOn ? 1 : 0.35; }
       for (const ind of g.userData.indicators?.right || []) { ind.material.emissiveIntensity = rightOn ? 2.2 : 0.0; ind.material.opacity = rightOn ? 1 : 0.35; }
 
