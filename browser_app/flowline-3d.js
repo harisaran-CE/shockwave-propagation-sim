@@ -12,6 +12,8 @@ import * as THREE from './vendor/three.module.min.js';
   const { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT } = window.FlowlineSim;
   const LANE_COUNT = 2;
   const SUBLANE_WIDTH_M = LANE_WIDTH_M / SUBLANE_COUNT;
+  const VISUAL_LATERAL_SCALE = 3;
+  const visualZ = (meters) => meters * VISUAL_LATERAL_SCALE;
   const ROAD_WIDTH = LANE_COUNT * LANE_WIDTH_M;
   const ROAD_MIN_Z = -LANE_WIDTH_M / 2;
   const ROAD_MAX_Z = ROAD_MIN_Z + ROAD_WIDTH;
@@ -45,7 +47,7 @@ import * as THREE from './vendor/three.module.min.js';
   let lowGraphics = false, frozen = false, currentMode = 'chase';
   let cameraDistance = 70, orbitAngle = 0.32, orbitPitch = 0.55;
   let cameraTarget = new THREE.Vector3(250, 0, 0);
-  let cameraPosition = new THREE.Vector3(195, 38, 42);
+  let cameraPosition = new THREE.Vector3(195, 38, visualZ(42));
   let topPanX = 180;
   let cameraDragging = false, previousPointer = null;
   let selectedOutline, speedLabel, eventLabel, flashRing;
@@ -678,14 +680,14 @@ import * as THREE from './vendor/three.module.min.js';
   function updateCamera(delta) {
     const selected = frame?.vehicles?.find((vehicle) => frame.selectedVehicleIds.includes(vehicle.id));
     const lookX = selected ? selected.position : ROAD_LENGTH * 0.45;
-    const lookZ = selected ? selected.lateralPositionM : ROAD_CENTER_Z;
+    const lookZ = visualZ(selected ? selected.lateralPositionM : ROAD_CENTER_Z);
 
     if (currentMode === 'top') {
       camera = orthoCamera;
       const followX = selected ? selected.position : topPanX;
       topPanX = Math.max(TOP_FRUSTUM_WIDTH / 2, Math.min(ROAD_LENGTH - TOP_FRUSTUM_WIDTH / 2, followX));
       const x = topPanX;
-      const z = ROAD_CENTER_Z;
+      const z = visualZ(ROAD_CENTER_Z);
       camera.position.set(x, 280, z);
       camera.up.set(0, 0, -1);
       camera.lookAt(x, 0, z);
@@ -703,9 +705,9 @@ import * as THREE from './vendor/three.module.min.js';
     if (currentMode === 'chase') {
       const lead = selected || frame?.vehicles?.slice().sort((a, b) => b.position - a.position)[0];
       if (lead) {
-        const selZ = lead.lateralPositionM;
+        const selZ = visualZ(lead.lateralPositionM);
         const target = new THREE.Vector3(lead.position + 20, 0.5, selZ);
-        const desiredPosition = new THREE.Vector3(lead.position - cameraDistance, 26, selZ + 34);
+        const desiredPosition = new THREE.Vector3(lead.position - cameraDistance, 26, selZ + visualZ(34));
         const blend = 1 - Math.pow(0.0008, Math.min(delta, 0.05));
         cameraPosition.lerp(desiredPosition, blend);
         cameraTarget.lerp(target, blend);
@@ -716,7 +718,7 @@ import * as THREE from './vendor/three.module.min.js';
     }
 
     if (currentMode === 'orbit') {
-      const target = new THREE.Vector3(cameraTarget.x || ROAD_LENGTH / 2, 0, cameraTarget.z || ROAD_CENTER_Z);
+      const target = new THREE.Vector3(cameraTarget.x || ROAD_LENGTH / 2, 0, cameraTarget.z || visualZ(ROAD_CENTER_Z));
       const desiredPosition = new THREE.Vector3(
         target.x + Math.cos(orbitAngle) * cameraDistance,
         36 + cameraDistance * orbitPitch * 0.35,
@@ -732,8 +734,8 @@ import * as THREE from './vendor/three.module.min.js';
 
     // cinematic
     const t = performance.now() * 0.00005;
-    const target = new THREE.Vector3(lookX + Math.sin(t) * 40, 0.4, ROAD_CENTER_Z);
-    const desiredPosition = new THREE.Vector3(target.x - 95, 42, ROAD_MAX_Z + 40);
+    const target = new THREE.Vector3(lookX + Math.sin(t) * 40, 0.4, visualZ(ROAD_CENTER_Z));
+    const desiredPosition = new THREE.Vector3(target.x - 95, 42, visualZ(ROAD_MAX_Z + 40));
     const blend = 1 - Math.pow(0.0008, Math.min(delta, 0.05));
     cameraPosition.lerp(desiredPosition, blend);
     cameraTarget.lerp(target, blend);
@@ -850,6 +852,7 @@ import * as THREE from './vendor/three.module.min.js';
     scene.background = new THREE.Color(0xE8ECF1);
     scene.fog = new THREE.Fog(0xE8ECF1, 320, 900);
     worldGroup = new THREE.Group();
+    worldGroup.scale.set(1, 1, VISUAL_LATERAL_SCALE);
     scene.add(worldGroup);
     perspCamera = new THREE.PerspectiveCamera(44, 2, 0.1, 1200);
     orthoCamera = new THREE.OrthographicCamera(-TOP_FRUSTUM_WIDTH / 2, TOP_FRUSTUM_WIDTH / 2, 40, -40, 0.1, 2000);
@@ -902,7 +905,7 @@ import * as THREE from './vendor/three.module.min.js';
     perspCamera.updateProjectionMatrix();
 
     const frustumWidth = currentMode === 'top' ? TOP_FRUSTUM_WIDTH : ROAD_LENGTH + 30;
-    const frustumHeight = Math.max(ROAD_WIDTH + 24, frustumWidth / aspect);
+    const frustumHeight = Math.max(visualZ(ROAD_WIDTH + 24), frustumWidth / aspect);
     orthoCamera.left = -frustumWidth / 2;
     orthoCamera.right = frustumWidth / 2;
     orthoCamera.top = frustumHeight / 2;
@@ -919,7 +922,7 @@ import * as THREE from './vendor/three.module.min.js';
     });
     const top = mode === 'top';
     camera = top ? orthoCamera : perspCamera;
-    if (worldGroup) worldGroup.scale.set(1, 1, 1);
+    if (worldGroup) worldGroup.scale.set(1, 1, VISUAL_LATERAL_SCALE);
     cameraControls.enableRotate = !top;
     cameraControls.object.up.set(0, top ? 0 : 1, top ? -1 : 0);
     resize();
@@ -1056,7 +1059,7 @@ import * as THREE from './vendor/three.module.min.js';
           }
           return null;
         },
-        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, SUBLANE_WIDTH_M, LANE_COUNT, ROAD_WIDTH, ROAD_MIN_Z, ROAD_MAX_Z, ROAD_CENTER_Z, TOP_FRUSTUM_WIDTH }
+        constants: { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT, SUBLANE_WIDTH_M, LANE_COUNT, ROAD_WIDTH, ROAD_MIN_Z, ROAD_MAX_Z, ROAD_CENTER_Z, VISUAL_LATERAL_SCALE, TOP_FRUSTUM_WIDTH }
       };
       const panel3d = canvas.closest('.viewport-panel');
       if ('ResizeObserver' in window && panel3d) new ResizeObserver(() => { resize(); syncToPanelVisibility(); }).observe(panel3d);
