@@ -702,7 +702,7 @@
       && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
       && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD) || blockedBySlowLeader);
     if (!needsClosureMerge && !needsPass && !blockedBySlowLeader) {
-      if ((vehicle.stuckSteps || 0) > 20 && vehicle.speed < 0.5) {
+      if ((vehicle.stuckSteps || 0) > 8 && vehicle.speed < 0.5) {
         // stuck escape: try any clear safe lateral move
       } else {
         vehicle.waitingForMerge = false;
