@@ -92,291 +92,6 @@
       ? vehicle.desiredSpeed : vehicle.requestedSpeedKmh / 3.6;
   }
 
-  function findLateralYield(world, vehicles, blocker, forVehicle, targetLat, duration, depth = 0) {
-    if (isHaltRequested(blocker)) return null;
-    if ((blocker.speed || 0) > 0.8) return null;
-    if (blocker.lateralChangeFromM !== null) return null;
-    if (depth > 3) return null;
-    const { min, max } = lateralBounds(blocker, blocker.lane);
-    const step = 0.15;
-    const candidates = [];
-    for (let pos = Math.ceil(min / step) * step; pos <= max + 0.001; pos += step) {
-      const p = Math.max(min, Math.min(max, pos));
-      if (Math.abs(p - blocker.lateralPositionM) < 0.08) continue;
-      candidates.push(p);
-    }
-    // prefer moving away from targetLat, but allow any clear position
-    candidates.sort((a, b) => {
-      const da = Math.abs(a - targetLat) - Math.abs(blocker.lateralPositionM - targetLat);
-      const db = Math.abs(b - targetLat) - Math.abs(blocker.lateralPositionM - targetLat);
-      if ((da > 0) !== (db > 0)) return da > 0 ? -1 : 1;
-      return Math.abs(a - blocker.lateralPositionM) - Math.abs(b - blocker.lateralPositionM);
-    });
-    for (const cand of candidates) {
-      let clear = lateralPathIsClear(world, vehicles, blocker, blocker.lane, cand, duration, blocker.passingTargetId);
-      if (!clear && depth < 3) {
-        const chainBlockers = getBlockingVehicles(world, vehicles, blocker, cand, duration);
-        if (chainBlockers.length > 0 && chainBlockers.length <= 3 && chainBlockers.every(b => !isHaltRequested(b) && (b.speed || 0) <= 0.8 && b.lateralChangeFromM === null)) {
-          let chainOk = true;
-          const chainYields = [];
-          for (const cb of chainBlockers) {
-            const cy = findLateralYield(world, vehicles, cb, blocker, cand, duration, depth + 1);
-            if (cy === null) { chainOk = false; break; }
-            chainYields.push({ blocker: cb, yieldLat: cy });
-          }
-          if (chainOk) {
-            for (const cy of chainYields) applyYield(cy.blocker, cy.yieldLat);
-            clear = lateralPathIsClear(world, vehicles, blocker, blocker.lane, cand, duration, blocker.passingTargetId);
-            if (!clear) for (const cy of chainYields) revertYield(cy.blocker);
-            else {
-              const { leader, follower } = laneNeighbors(world, vehicles, blocker.lane, blocker.position, blocker.id, cand, null, blocker.passingTargetId);
-              if (!safeGaps(blocker, leader, follower, SAFE_FOLLOWER_DECELERATION, blocker.passingTargetId)) {
-                for (const cy of chainYields) revertYield(cy.blocker);
-                continue;
-              }
-              return cand;
-            }
-          }
-        }
-      }
-      if (!clear) continue;
-      const { leader, follower } = laneNeighbors(world, vehicles, blocker.lane, blocker.position, blocker.id, cand, null, blocker.passingTargetId);
-      if (!safeGaps(blocker, leader, follower, SAFE_FOLLOWER_DECELERATION, blocker.passingTargetId)) continue;
-      return cand;
-    }
-    return null;
-  }
-
-  function getBlockingVehicles(world, vehicles, vehicle, targetLat, duration) {
-    const startLat = vehicle.lateralPositionM;
-    const minLat = Math.min(startLat, targetLat);
-    const maxLat = Math.max(startLat, targetLat);
-    const blockers = [];
-    for (const other of vehicles) {
-      if (other.id === vehicle.id) continue;
-      const oLat = other.lateralPositionM ?? 0;
-      const inBand = oLat >= minLat - 0.6 && oLat <= maxLat + 0.6;
-      if (!inBand) continue;
-      const longGap = Math.abs(other.position - vehicle.position) - (other.length + vehicle.length) / 2;
-      if (longGap > 0.5) continue;
-      const latGap = Math.abs(oLat - targetLat) - ((other.width ?? 0) + vehicle.width) / 2;
-      if (latGap < LATERAL_CLEARANCE_M) blockers.push(other);
-    }
-    return blockers;
-  }
-
-  function applyYield(blocker, yieldLat) {
-    blocker._yieldBackup = {
-      from: blocker.lateralChangeFromM, target: blocker.lateralChangeTargetM,
-      elapsed: blocker.lateralChangeElapsed, dur: blocker.lateralChangeDuration, cooldown: blocker.cooldown
-    };
-    blocker.lateralChangeFromM = blocker.lateralPositionM;
-    blocker.lateralChangeTargetM = yieldLat;
-    blocker.lateralChangeElapsed = 0;
-    blocker.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(yieldLat - blocker.lateralPositionM) / 0.5);
-    blocker.cooldown = Math.max(blocker.cooldown, 20);
-  }
-  function revertYield(blocker) {
-    const b = blocker._yieldBackup;
-    if (!b) return;
-    blocker.lateralChangeFromM = b.from; blocker.lateralChangeTargetM = b.target;
-    blocker.lateralChangeElapsed = b.elapsed; blocker.lateralChangeDuration = b.dur; blocker.cooldown = b.cooldown;
-    blocker._yieldBackup = null;
-  }
-
-  function tryCooperativeYield(world, state, vehicle, targetLane, targetLateralPositionM, duration) {
-    if (vehicle.speed >= 0.8) return false;
-    const blockers = getBlockingVehicles(world, state.vehicles, vehicle, targetLateralPositionM, duration)
-      .filter(o => !isHaltRequested(o) && (o.speed || 0) <= 1.0 && o.lateralChangeFromM === null);
-    if (blockers.length === 0 || blockers.length > 4) return false;
-    const allBlockers = getBlockingVehicles(world, state.vehicles, vehicle, targetLateralPositionM, duration);
-    if (allBlockers.some(b => isHaltRequested(b))) return false;
-    const yields = [];
-    for (const blocker of blockers) {
-      const yieldLat = findLateralYield(world, state.vehicles, blocker, vehicle, targetLateralPositionM, duration, 0);
-      if (yieldLat === null) {
-        for (const y of yields) revertYield(y.blocker);
-        return false;
-      }
-      applyYield(blocker, yieldLat);
-      yields.push({ blocker, yieldLat });
-    }
-    return true;
-  }
-
-  function tryCoordinatedRelax(world, state) {
-    const movers = state.vehicles
-      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 5)
-      .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
-    for (const v of movers) {
-      const lanes = [v.lane, v.lane === 0 ? 1 : 0];
-      for (const lane of lanes) {
-        const cands = lateralTrackPositions(v, lane, state.vehicles, world)
-          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08 || lane !== v.lane)
-          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
-        for (const lat of cands) {
-          const plan = new Map();
-          if (planCoordinatedEscape(world, state, v, lane, lat, plan, 0)) {
-            let ok = true;
-            const planned = [...plan.entries()];
-            for (let i = 0; i < planned.length && ok; i++) {
-              const [idA, pA] = planned[i];
-              const vehA = state.vehicles.find(x => x.id === idA);
-              if (!vehA) { ok = false; break; }
-              for (let j = i + 1; j < planned.length; j++) {
-                const [idB, pB] = planned[j];
-                const vehB = state.vehicles.find(x => x.id === idB);
-                if (!vehB) { ok = false; break; }
-                const latGap = Math.abs(pA.lat - pB.lat) - (vehA.width + vehB.width) / 2;
-                const longGap = Math.abs(vehA.position - vehB.position) - (vehA.length + vehB.length) / 2;
-                if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) { ok = false; break; }
-              }
-              for (const other of state.vehicles) {
-                if (plan.has(other.id)) continue;
-                const latGap = Math.abs((other.lateralPositionM ?? 0) - pA.lat) - ((other.width ?? 0) + vehA.width) / 2;
-                const longGap = Math.abs((other.position ?? 0) - vehA.position) - ((other.length ?? 0) + vehA.length) / 2;
-                if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) { ok = false; break; }
-              }
-            }
-            if (!ok) continue;
-            for (const [id, p] of plan) {
-              const mv = state.vehicles.find(x => x.id === id);
-              if (!mv) continue;
-              const origLane = mv.lane;
-              if (p.lane !== mv.lane) { mv.lane = p.lane; mv.laneChangeFrom = origLane; mv.laneChangeElapsed = 0; }
-              mv.lateralChangeFromM = mv.lateralPositionM;
-              mv.lateralChangeTargetM = p.lat;
-              mv.lateralChangeElapsed = 0;
-              mv.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(p.lat - mv.lateralPositionM) / 0.4);
-              mv.cooldown = 0;
-              mv.lateralStallSteps = 0;
-              mv.stuckSteps = Math.max(0, (mv.stuckSteps || 0) - 10);
-              mv.returnLane = null; mv.returnLateralPositionM = null; mv.passingTargetId = null; mv.passedTarget = false; mv.passedTargetTime = null;
-            }
-            return true;
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  function tryGlobalQueueRelax(world, state) {
-    const movers = state.vehicles
-      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 5)
-      .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
-    let moves = 0;
-    for (const v of movers) {
-      if (moves >= 12) break;
-      const wasChanging = v.lateralChangeFromM !== null;
-      const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, lane: v.lane, lcFrom: v.laneChangeFrom, lcElapsed: v.laneChangeElapsed };
-      if (wasChanging) { v.lateralChangeFromM = null; v.lateralChangeTargetM = null; v.lateralChangeElapsed = 0; }
-      const lanes = [v.lane, v.lane === 0 ? 1 : 0];
-      let moved = false;
-      for (const lane of lanes) {
-        const candidates = lateralTrackPositions(v, lane, state.vehicles, world)
-          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.05 || lane !== v.lane)
-          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
-        for (const lat of candidates) {
-          const backup = snapshotYields(state.vehicles);
-          const ok = lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)
-            || tryCooperativeYield(world, state, v, lane, lat, LANE_CHANGE_DURATION);
-          if (ok && lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
-            const n = laneNeighbors(world, state.vehicles, lane, v.position, v.id, lat, null, v.passingTargetId);
-            const safe = safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId);
-            const endClear = !state.vehicles.some(o => {
-              if (o.id === v.id) return false;
-              const latGap = Math.abs((o.lateralPositionM ?? 0) - lat) - ((o.width ?? 0) + v.width) / 2;
-              const longGap = Math.abs((o.position ?? 0) - v.position) - ((o.length ?? 0) + v.length) / 2;
-              return latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M;
-            });
-            if (safe || (endClear && (v.stuckSteps || 0) > 20)) {
-              if (lane !== v.lane) { v.lane = lane; v.laneChangeFrom = orig.lane; v.laneChangeElapsed = 0; }
-              v.lateralChangeFromM = v.lateralPositionM;
-              v.lateralChangeTargetM = lat;
-              v.lateralChangeElapsed = 0;
-              v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.4);
-              v.cooldown = 0;
-              v.lateralStallSteps = 0;
-              v.stuckSteps = Math.max(0, (v.stuckSteps || 0) - 10);
-              v.returnLane = null; v.returnLateralPositionM = null; v.passingTargetId = null; v.passedTarget = false; v.passedTargetTime = null;
-              clearYieldBackups(state.vehicles);
-              moved = true; moves++;
-              break;
-            }
-          }
-          restoreYields(state.vehicles, backup);
-        }
-        if (moved) break;
-      }
-      if (!moved && wasChanging) { v.lane = orig.lane; v.laneChangeFrom = orig.lcFrom; v.laneChangeElapsed = orig.lcElapsed; v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
-    }
-  }
-
-  function snapshotYields(vehicles) {
-    return vehicles.map(v => ({
-      id: v.id, from: v.lateralChangeFromM, target: v.lateralChangeTargetM,
-      elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, cooldown: v.cooldown
-    }));
-  }
-  function restoreYields(vehicles, snap) {
-    const byId = new Map(snap.map(s => [s.id, s]));
-    for (const v of vehicles) {
-      const s = byId.get(v.id);
-      if (!s) continue;
-      v.lateralChangeFromM = s.from; v.lateralChangeTargetM = s.target;
-      v.lateralChangeElapsed = s.elapsed; v.lateralChangeDuration = s.dur; v.cooldown = s.cooldown;
-      v._yieldBackup = null;
-    }
-  }
-  function clearYieldBackups(vehicles) {
-    for (const v of vehicles) v._yieldBackup = null;
-  }
-  function planCoordinatedEscape(world, state, vehicle, targetLane, targetLat, plan, depth) {
-    if (depth > 4) return false;
-    const key = vehicle.id + ':' + targetLane + ':' + targetLat.toFixed(2);
-    if (plan.has(vehicle.id)) {
-      const p = plan.get(vehicle.id);
-      return p.lane === targetLane && Math.abs(p.lat - targetLat) < 0.05;
-    }
-    if (isHaltRequested(vehicle)) return false;
-    if ((vehicle.speed || 0) > 0.8) return false;
-    // check end-state overlap against fixed vehicles and already-planned vehicles
-    for (const other of state.vehicles) {
-      if (other.id === vehicle.id) continue;
-      const oPlan = plan.get(other.id);
-      const oLat = oPlan ? oPlan.lat : (other.lateralPositionM ?? 0);
-      const oLane = oPlan ? oPlan.lane : other.lane;
-      const oPos = other.position ?? 0;
-      const latGap = Math.abs(oLat - targetLat) - ((other.width ?? 0) + vehicle.width) / 2;
-      const longGap = Math.abs(oPos - vehicle.position) - ((other.length ?? 0) + vehicle.length) / 2;
-      if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) {
-        if (isHaltRequested(other) || (other.speed || 0) > 0.8 || oPlan) return false;
-        // try to move blocker
-        const { min, max } = lateralBounds(other, oLane);
-        const step = 0.2;
-        let found = false;
-        const cands = [];
-        for (let p = Math.ceil(min / step) * step; p <= max + 0.001; p += step) cands.push(Math.max(min, Math.min(max, p)));
-        cands.sort((a, b) => Math.abs(a - oLat) - Math.abs(b - oLat));
-        for (const cand of cands) {
-          if (Math.abs(cand - oLat) < 0.05) continue;
-          const candLatGap = Math.abs(cand - targetLat) - ((other.width ?? 0) + vehicle.width) / 2;
-          if (candLatGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) continue;
-          const saved = new Map(plan);
-          plan.set(vehicle.id, { lane: targetLane, lat: targetLat });
-          if (planCoordinatedEscape(world, state, other, oLane, cand, plan, depth + 1)) { found = true; break; }
-          plan.clear(); for (const [k, v] of saved) plan.set(k, v);
-        }
-        if (!found) return false;
-      }
-    }
-    // check lane bounds/barrier
-    if (targetLat - vehicle.width / 2 < -LANE_WIDTH_M / 2 || targetLat + vehicle.width / 2 > 1.5 * LANE_WIDTH_M) return false;
-    plan.set(vehicle.id, { lane: targetLane, lat: targetLat });
-    return true;
-  }
-
   function isHaltRequested(vehicle) {
     return !!vehicle && vehicle.kind !== 'barrier' && vehicle.requestedSpeedKmh === 0;
   }
@@ -489,6 +204,7 @@
       lateralPositionM, previousLateralPositionM: lateralPositionM, lateralSpeedMps: 0,
       lateralChangeFromM: null, lateralChangeTargetM: null,
       lateralChangeElapsed: 0, previousLateralChangeElapsed: 0,
+      physicalPullout: false,
       lateralStallSteps: 0,
       stuckSteps: 0,
       lastLateralFromM: null, lastLateralTargetM: null, lastLateralCompletedTime: -Infinity,
@@ -562,7 +278,7 @@
 
   function lateralPathIsClear(
     world, vehicles, vehicle, targetLane, targetLateralPositionM,
-    duration = LANE_CHANGE_DURATION, passingTargetId = null
+    duration = LANE_CHANGE_DURATION, passingTargetId = null, physicalOnly = false
   ) {
     const startLateralPositionM = vehicle.lateralPositionM;
     const dist = Math.abs(targetLateralPositionM - startLateralPositionM);
@@ -580,7 +296,7 @@
       const longitudinalPosition = vehicle.position + (stoppedPullout ? 0 : vehicle.speed * elapsed);
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
-        if (other.id === passingTargetId && !isHaltRequested(other)) continue;
+        if (other.id === passingTargetId && !isHaltRequested(other) && !physicalOnly) continue;
         const otherLongitudinalPosition = other.position + ((stoppedPullout && (other.speed || 0) < 0.5) ? 0 : other.speed * elapsed);
         let otherLateralPositionM = other.lateralPositionM;
         if (other.lateralChangeFromM !== null) {
@@ -595,16 +311,8 @@
           - (other.width + vehicle.width) / 2;
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
           - (other.length + vehicle.length) / 2;
-        const otherStopped = (other.speed || 0) < 0.5;
-        const halted = isHaltRequested(other);
-        const stoppedSqueeze = stoppedPullout && otherStopped && !halted;
-        const movingSqueeze = stoppedPullout && !otherStopped && !halted;
-        let clearance = LATERAL_CLEARANCE_M;
-        if (stoppedSqueeze) clearance = 0.05;
-        else if (movingSqueeze) clearance = Math.max(0.05, LATERAL_CLEARANCE_M * 0.25);
-        if (halted) clearance = LATERAL_CLEARANCE_M;
-        if (lateralGap < clearance
-          && longitudinalGap < clearance) {
+        const clearance = physicalOnly ? GEOMETRY_EPSILON_M : LATERAL_CLEARANCE_M;
+        if (lateralGap <= clearance && longitudinalGap <= clearance) {
           return false;
         }
       }
@@ -706,7 +414,8 @@
     if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
     if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.lateralChangeFromM !== null) {
-      if (vehicle.speed < 0.5 && ((vehicle.lateralStallSteps || 0) > 5 || (vehicle.stuckSteps || 0) > 5 || (state.time - (vehicle.lastLateralCompletedTime || -Infinity)) > 5)) {
+      if (vehicle.speed < 0.5 && !vehicle.physicalPullout
+        && ((vehicle.lateralStallSteps || 0) > 5 || (vehicle.stuckSteps || 0) > 5)) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
         vehicle.lateralChangeElapsed = 0;
@@ -806,17 +515,16 @@
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
       && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
       && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD) || blockedBySlowLeader);
+    const stoppedQueuePullout = currentLeader.kind !== 'barrier'
+      && currentLeader.speed < 0.5 && vehicle.speed < 0.5
+      && currentLeader.width + vehicle.width + LATERAL_CLEARANCE_M > LANE_WIDTH_M;
     if (!needsClosureMerge && !needsPass && !blockedBySlowLeader) {
-      if ((vehicle.stuckSteps || 0) > 8 && vehicle.speed < 0.5) {
-        // stuck escape: try any clear safe lateral move
-      } else {
-        vehicle.waitingForMerge = false;
-        return null;
-      }
+      vehicle.waitingForMerge = false;
+      return null;
     }
     const currentAcceleration = idm(vehicle, currentLeader);
     let best = null;
-    if ((needsPass || blockedBySlowLeader) && !needsClosureMerge) {
+    if ((needsPass || blockedBySlowLeader) && !needsClosureMerge && !stoppedQueuePullout) {
       for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
         if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35) continue;
         let { leader, follower } = laneNeighbors(
@@ -826,14 +534,6 @@
         let clear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
           LANE_CHANGE_DURATION, passTarget.id);
         let safe = clear && safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
-        if ((!clear || !safe) && vehicle.speed < 0.5) {
-          if (tryCooperativeYield(world, state, vehicle, vehicle.lane, lateralPositionM, LANE_CHANGE_DURATION)) {
-            const n2 = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, lateralPositionM, null, passTarget.id);
-            leader = n2.leader; follower = n2.follower;
-            clear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM, LANE_CHANGE_DURATION, passTarget.id);
-            safe = clear && safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
-          }
-        }
         if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const sameLaneBonus = 1.5;
@@ -873,21 +573,14 @@
           world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
         );
-        let clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
-          LANE_CHANGE_DURATION, passTarget.id);
-        let safe = clear && safeGaps(
-            vehicle, leader, follower,
-            needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
-            passTarget.id
-          );
-        if ((!clear || !safe) && vehicle.speed < 0.5) {
-          if (tryCooperativeYield(world, state, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION)) {
-            const n2 = laneNeighbors(world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM, null, passTarget.id);
-            leader = n2.leader; follower = n2.follower;
-            clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION, passTarget.id);
-            safe = clear && safeGaps(vehicle, leader, follower, needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION, passTarget.id);
-          }
-        }
+        const physicalPullout = stoppedQueuePullout;
+        const clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
+          LANE_CHANGE_DURATION, passTarget.id, physicalPullout);
+        const safe = clear && (physicalPullout || safeGaps(
+          vehicle, leader, follower,
+          needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
+          passTarget.id
+        ));
         if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
@@ -919,7 +612,7 @@
           best = {
             vehicle, lane, lateralPositionM,
             gain: decisionGain, score, returning: false,
-            targetId: passTarget.id, closureMerge: needsClosureMerge
+            targetId: passTarget.id, closureMerge: needsClosureMerge, physicalPullout
           };
         }
       }
@@ -1239,8 +932,6 @@
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
     recordPreImpactSample(state);
-    tryGlobalQueueRelax(world, state);
-    tryCoordinatedRelax(world, state);
     const proposals = state.vehicles.map((vehicle) => proposalFor(world, state, vehicle)).filter(Boolean);
     proposals.sort((a, b) => b.gain - a.gain || a.vehicle.id - b.vehicle.id);
     for (const proposal of proposals) {
@@ -1250,15 +941,16 @@
         null, proposal.targetId
       );
       if (!lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION,
-        proposal.targetId)
-        || !safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION,
-          proposal.targetId)) continue;
+        proposal.targetId, proposal.physicalPullout)
+        || (!proposal.physicalPullout && !safeGaps(vehicle, leader, follower,
+          SAFE_FOLLOWER_DECELERATION, proposal.targetId))) continue;
       const fromLane = vehicle.lane;
       vehicle.lane = lane;
       registerEvent(
         state, vehicle, fromLane, lane, lateralPositionM,
         proposal.returning, proposal.targetId, proposal.closureMerge
       );
+      vehicle.physicalPullout = !!proposal.physicalPullout;
     }
 
     const ordered = state.vehicles.map((vehicle) => ({ ...vehicle }))
@@ -1331,7 +1023,8 @@
         const proposedLateralPositionM = lateralChangeFromM
           + (lateralChangeTargetM - lateralChangeFromM) * easedProgress;
         if (lateralPathIsClear(
-          world, state.vehicles, vehicle, vehicle.lane, proposedLateralPositionM, STEP, vehicle.passingTargetId
+          world, state.vehicles, vehicle, vehicle.lane, proposedLateralPositionM, STEP,
+          vehicle.passingTargetId, vehicle.physicalPullout
         )) {
           lateralPositionM = proposedLateralPositionM;
           lateralChangeElapsed = proposedElapsed;
@@ -1351,9 +1044,10 @@
             }
           }
         }
-        if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5) {
+        if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5 && !vehicle.physicalPullout) {
           lateralChangeFromM = null;
           lateralChangeTargetM = null;
+          vehicle.physicalPullout = false;
           vehicle.lateralStallSteps = 0;
           vehicle.cooldown = Math.max(vehicle.cooldown, 12);
         }
@@ -1391,6 +1085,7 @@
         vehicle.waitingForMerge = false;
         vehicle.returnLane = null;
         vehicle.returnLateralPositionM = null;
+        vehicle.physicalPullout = false;
       }
       if (vehicle.cooldown > 0) {
         if ((vehicle.stuckSteps || 0) > 40) vehicle.cooldown = 0;
@@ -1427,6 +1122,7 @@
           vehicle.lateralPositionM = vehicle.lateralChangeTargetM;
           vehicle.lateralChangeFromM = null;
           vehicle.lateralChangeTargetM = null;
+          vehicle.physicalPullout = false;
           vehicle.lateralChangeElapsed = vehicle.lateralChangeDuration;
           if (completedFromM !== null) {
             const isReversal = vehicle.lastLateralTargetM !== null
