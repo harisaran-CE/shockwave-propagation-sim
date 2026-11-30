@@ -706,7 +706,7 @@
     if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
     if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.lateralChangeFromM !== null) {
-      if (vehicle.speed < 0.5 && ((vehicle.lateralStallSteps || 0) > 10 || (vehicle.stuckSteps || 0) > 20)) {
+      if (vehicle.speed < 0.5 && ((vehicle.lateralStallSteps || 0) > 5 || (vehicle.stuckSteps || 0) > 5 || (state.time - (vehicle.lastLateralCompletedTime || -Infinity)) > 5)) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
         vehicle.lateralChangeElapsed = 0;
