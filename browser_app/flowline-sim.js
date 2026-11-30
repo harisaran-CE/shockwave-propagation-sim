@@ -209,37 +209,44 @@
     const movers = state.vehicles
       .filter(v => !isHaltRequested(v) && v.speed < 0.3 && (v.stuckSteps || 0) > 10)
       .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
+    let moves = 0;
     for (const v of movers) {
+      if (moves >= 3) break;
       const wasChanging = v.lateralChangeFromM !== null;
       const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration };
-      if (wasChanging && (v.lateralStallSteps || 0) < 5) continue;
+      if (wasChanging && (v.lateralStallSteps || 0) < 5 && (v.stuckSteps || 0) < 60) continue;
       if (wasChanging) { v.lateralChangeFromM = null; v.lateralChangeTargetM = null; v.lateralChangeElapsed = 0; }
-      const candidates = lateralTrackPositions(v, v.lane, state.vehicles, world)
-        .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08)
-        .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
+      const lanes = [v.lane];
+      if ((v.stuckSteps || 0) > 40) for (const ln of [v.lane - 1, v.lane + 1]) { if (ln >= 0 && ln <= 1) lanes.push(ln); }
       let moved = false;
-      for (const lat of candidates) {
-        const backup = snapshotYields(state.vehicles);
-        const ok = lateralPathIsClear(world, state.vehicles, v, v.lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)
-          || tryCooperativeYield(world, state, v, v.lane, lat, LANE_CHANGE_DURATION);
-        if (ok && lateralPathIsClear(world, state.vehicles, v, v.lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
-          const n = laneNeighbors(world, state.vehicles, v.lane, v.position, v.id, lat, null, v.passingTargetId);
-          if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
-            v.lateralChangeFromM = v.lateralPositionM;
-            v.lateralChangeTargetM = lat;
-            v.lateralChangeElapsed = 0;
-            v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
-            v.cooldown = Math.max(v.cooldown, 10);
-            v.lateralStallSteps = 0;
-            clearYieldBackups(state.vehicles);
-            moved = true;
-            break;
+      for (const lane of lanes) {
+        const candidates = lateralTrackPositions(v, lane, state.vehicles, world)
+          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08 || lane !== v.lane)
+          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
+        for (const lat of candidates) {
+          const backup = snapshotYields(state.vehicles);
+          const ok = lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)
+            || tryCooperativeYield(world, state, v, lane, lat, LANE_CHANGE_DURATION);
+          if (ok && lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
+            const n = laneNeighbors(world, state.vehicles, lane, v.position, v.id, lat, null, v.passingTargetId);
+            if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
+              v.lane = lane;
+              v.lateralChangeFromM = v.lateralPositionM;
+              v.lateralChangeTargetM = lat;
+              v.lateralChangeElapsed = 0;
+              v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
+              v.cooldown = Math.max(v.cooldown, 10);
+              v.lateralStallSteps = 0;
+              clearYieldBackups(state.vehicles);
+              moved = true; moves++;
+              break;
+            }
           }
+          restoreYields(state.vehicles, backup);
         }
-        restoreYields(state.vehicles, backup);
+        if (moved) break;
       }
-      if (moved) return;
-      if (wasChanging) { v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
+      if (!moved && wasChanging) { v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
     }
   }
 
@@ -723,7 +730,7 @@
           && Math.abs(vehicle.lateralPositionM - vehicle.lastLateralTargetM) < 0.15
           && vehicle.speed < 1.0;
         const recentOscillation = recentReverse || ((vehicle.stuckSteps || 0) > 10 && Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.25);
-        if (recentOscillation && (vehicle.stuckSteps || 0) < 80) continue;
+        if (recentOscillation && (vehicle.stuckSteps || 0) < 120) continue;
         const stoppedEscape = vehicle.speed < 0.5
           && leader
           && !isHaltRequested(leader)
