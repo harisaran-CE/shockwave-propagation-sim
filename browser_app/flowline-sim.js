@@ -1239,8 +1239,8 @@
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
     recordPreImpactSample(state);
-    tryCoordinatedRelax(world, state);
     tryGlobalQueueRelax(world, state);
+    tryCoordinatedRelax(world, state);
     const proposals = state.vehicles.map((vehicle) => proposalFor(world, state, vehicle)).filter(Boolean);
     proposals.sort((a, b) => b.gain - a.gain || a.vehicle.id - b.vehicle.id);
     for (const proposal of proposals) {
