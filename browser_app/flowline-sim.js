@@ -226,7 +226,14 @@
             || tryCooperativeYield(world, state, v, lane, lat, LANE_CHANGE_DURATION);
           if (ok && lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
             const n = laneNeighbors(world, state.vehicles, lane, v.position, v.id, lat, null, v.passingTargetId);
-            if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
+            const safe = safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId);
+            const endClear = !state.vehicles.some(o => {
+              if (o.id === v.id) return false;
+              const latGap = Math.abs((o.lateralPositionM ?? 0) - lat) - ((o.width ?? 0) + v.width) / 2;
+              const longGap = Math.abs((o.position ?? 0) - v.position) - ((o.length ?? 0) + v.length) / 2;
+              return latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M;
+            });
+            if (safe || (endClear && (v.stuckSteps || 0) > 20)) {
               if (lane !== v.lane) { v.lane = lane; v.laneChangeFrom = orig.lane; v.laneChangeElapsed = 0; }
               v.lateralChangeFromM = v.lateralPositionM;
               v.lateralChangeTargetM = lat;
