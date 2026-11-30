@@ -204,6 +204,63 @@
     return true;
   }
 
+  function tryCoordinatedRelax(world, state) {
+    const movers = state.vehicles
+      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 5)
+      .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
+    for (const v of movers) {
+      const lanes = [v.lane, v.lane === 0 ? 1 : 0];
+      for (const lane of lanes) {
+        const cands = lateralTrackPositions(v, lane, state.vehicles, world)
+          .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08 || lane !== v.lane)
+          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
+        for (const lat of cands) {
+          const plan = new Map();
+          if (planCoordinatedEscape(world, state, v, lane, lat, plan, 0)) {
+            let ok = true;
+            const planned = [...plan.entries()];
+            for (let i = 0; i < planned.length && ok; i++) {
+              const [idA, pA] = planned[i];
+              const vehA = state.vehicles.find(x => x.id === idA);
+              if (!vehA) { ok = false; break; }
+              for (let j = i + 1; j < planned.length; j++) {
+                const [idB, pB] = planned[j];
+                const vehB = state.vehicles.find(x => x.id === idB);
+                if (!vehB) { ok = false; break; }
+                const latGap = Math.abs(pA.lat - pB.lat) - (vehA.width + vehB.width) / 2;
+                const longGap = Math.abs(vehA.position - vehB.position) - (vehA.length + vehB.length) / 2;
+                if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) { ok = false; break; }
+              }
+              for (const other of state.vehicles) {
+                if (plan.has(other.id)) continue;
+                const latGap = Math.abs((other.lateralPositionM ?? 0) - pA.lat) - ((other.width ?? 0) + vehA.width) / 2;
+                const longGap = Math.abs((other.position ?? 0) - vehA.position) - ((other.length ?? 0) + vehA.length) / 2;
+                if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) { ok = false; break; }
+              }
+            }
+            if (!ok) continue;
+            for (const [id, p] of plan) {
+              const mv = state.vehicles.find(x => x.id === id);
+              if (!mv) continue;
+              const origLane = mv.lane;
+              if (p.lane !== mv.lane) { mv.lane = p.lane; mv.laneChangeFrom = origLane; mv.laneChangeElapsed = 0; }
+              mv.lateralChangeFromM = mv.lateralPositionM;
+              mv.lateralChangeTargetM = p.lat;
+              mv.lateralChangeElapsed = 0;
+              mv.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(p.lat - mv.lateralPositionM) / 0.4);
+              mv.cooldown = 0;
+              mv.lateralStallSteps = 0;
+              mv.stuckSteps = Math.max(0, (mv.stuckSteps || 0) - 10);
+              mv.returnLane = null; mv.returnLateralPositionM = null; mv.passingTargetId = null; mv.passedTarget = false; mv.passedTargetTime = null;
+            }
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   function tryGlobalQueueRelax(world, state) {
     const movers = state.vehicles
       .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 5)
@@ -274,6 +331,50 @@
   }
   function clearYieldBackups(vehicles) {
     for (const v of vehicles) v._yieldBackup = null;
+  }
+  function planCoordinatedEscape(world, state, vehicle, targetLane, targetLat, plan, depth) {
+    if (depth > 4) return false;
+    const key = vehicle.id + ':' + targetLane + ':' + targetLat.toFixed(2);
+    if (plan.has(vehicle.id)) {
+      const p = plan.get(vehicle.id);
+      return p.lane === targetLane && Math.abs(p.lat - targetLat) < 0.05;
+    }
+    if (isHaltRequested(vehicle)) return false;
+    if ((vehicle.speed || 0) > 0.8) return false;
+    // check end-state overlap against fixed vehicles and already-planned vehicles
+    for (const other of state.vehicles) {
+      if (other.id === vehicle.id) continue;
+      const oPlan = plan.get(other.id);
+      const oLat = oPlan ? oPlan.lat : (other.lateralPositionM ?? 0);
+      const oLane = oPlan ? oPlan.lane : other.lane;
+      const oPos = other.position ?? 0;
+      const latGap = Math.abs(oLat - targetLat) - ((other.width ?? 0) + vehicle.width) / 2;
+      const longGap = Math.abs(oPos - vehicle.position) - ((other.length ?? 0) + vehicle.length) / 2;
+      if (latGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) {
+        if (isHaltRequested(other) || (other.speed || 0) > 0.8 || oPlan) return false;
+        // try to move blocker
+        const { min, max } = lateralBounds(other, oLane);
+        const step = 0.2;
+        let found = false;
+        const cands = [];
+        for (let p = Math.ceil(min / step) * step; p <= max + 0.001; p += step) cands.push(Math.max(min, Math.min(max, p)));
+        cands.sort((a, b) => Math.abs(a - oLat) - Math.abs(b - oLat));
+        for (const cand of cands) {
+          if (Math.abs(cand - oLat) < 0.05) continue;
+          const candLatGap = Math.abs(cand - targetLat) - ((other.width ?? 0) + vehicle.width) / 2;
+          if (candLatGap < LATERAL_CLEARANCE_M && longGap < LATERAL_CLEARANCE_M) continue;
+          const saved = new Map(plan);
+          plan.set(vehicle.id, { lane: targetLane, lat: targetLat });
+          if (planCoordinatedEscape(world, state, other, oLane, cand, plan, depth + 1)) { found = true; break; }
+          plan.clear(); for (const [k, v] of saved) plan.set(k, v);
+        }
+        if (!found) return false;
+      }
+    }
+    // check lane bounds/barrier
+    if (targetLat - vehicle.width / 2 < -LANE_WIDTH_M / 2 || targetLat + vehicle.width / 2 > 1.5 * LANE_WIDTH_M) return false;
+    plan.set(vehicle.id, { lane: targetLane, lat: targetLat });
+    return true;
   }
 
   function isHaltRequested(vehicle) {
@@ -1138,6 +1239,7 @@
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
     recordPreImpactSample(state);
+    tryCoordinatedRelax(world, state);
     tryGlobalQueueRelax(world, state);
     const proposals = state.vehicles.map((vehicle) => proposalFor(world, state, vehicle)).filter(Boolean);
     proposals.sort((a, b) => b.gain - a.gain || a.vehicle.id - b.vehicle.id);
