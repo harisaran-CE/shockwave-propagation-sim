@@ -722,13 +722,15 @@
           && Math.abs(lateralPositionM - vehicle.lastLateralFromM) < 0.15
           && Math.abs(vehicle.lateralPositionM - vehicle.lastLateralTargetM) < 0.15
           && vehicle.speed < 1.0;
-        if (recentReverse && (vehicle.stuckSteps || 0) < 80) continue;
+        const recentOscillation = recentReverse || ((vehicle.stuckSteps || 0) > 10 && Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.25);
+        if (recentOscillation && (vehicle.stuckSteps || 0) < 80) continue;
         const stoppedEscape = vehicle.speed < 0.5
           && leader
           && !isHaltRequested(leader)
           && leader.speed < 1.0
           && gain >= -1.5;
         if ((gain >= MIN_LANE_GAIN || stoppedEscape)
+          && Math.abs(lateralPositionM - vehicle.lateralPositionM) >= 0.2
           && (!best || score > best.score)) {
           best = {
             vehicle, lane: vehicle.lane, lateralPositionM, gain, score, returning: false,
@@ -790,6 +792,7 @@
           && leader.speed < 1.0
           && gain >= -1.5;
         if ((needsClosureMerge || blockedBySlowLeader || gain >= MIN_LANE_GAIN || stoppedEscape)
+          && Math.abs(lateralPositionM - vehicle.lateralPositionM) >= 0.2
           && (!best || score > best.score)) {
           best = {
             vehicle, lane, lateralPositionM,
