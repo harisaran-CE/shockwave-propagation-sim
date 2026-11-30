@@ -415,7 +415,7 @@
     if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.lateralChangeFromM !== null) {
       if (vehicle.speed < 0.5 && !vehicle.physicalPullout
-        && ((vehicle.lateralStallSteps || 0) > 5 || (vehicle.stuckSteps || 0) > 5)) {
+        && (vehicle.lateralStallSteps || 0) > 20) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
         vehicle.lateralChangeElapsed = 0;
