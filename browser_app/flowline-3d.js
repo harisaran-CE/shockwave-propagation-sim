@@ -373,46 +373,32 @@ import * as THREE from './vendor/three.module.min.js';
       roadGroup.add(new THREE.Line(g, edgeMat));
     }
 
-    // Center dashed divider: y=0.065, crisp dashed white
-    const centerMat = new THREE.LineDashedMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.9, dashSize: 3.0, gapSize: 3.0, depthWrite: false
-    });
-    const centerGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0.065, ROAD_CENTER_Z), new THREE.Vector3(ROAD_LENGTH, 0.065, ROAD_CENTER_Z)
-    ]);
-    const centerLine = new THREE.Line(centerGeo, centerMat);
-    centerLine.computeLineDistances();
-    roadGroup.add(centerLine);
+    const dashedStrip = (z, y, dashLength, dashGap, width, mat) => {
+      const positions = [];
+      const half = width / 2;
+      for (let x = 0; x < ROAD_LENGTH; x += dashLength + dashGap) {
+        const end = Math.min(x + dashLength, ROAD_LENGTH);
+        positions.push(
+          x, y, z - half, end, y, z - half, end, y, z + half,
+          x, y, z - half, end, y, z + half, x, y, z + half
+        );
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      roadGroup.add(new THREE.Mesh(geometry, mat));
+    };
 
-    // Three visible dashed guides divide each 4 m lane into four 1 m sublanes.
-    // Keep their spacing at the simulator's true scale while enlarging the paint.
-    const sublaneMat = new THREE.MeshBasicMaterial({
-      color: 0xb8c2cc, transparent: true, opacity: 0.78, depthWrite: false, side: THREE.DoubleSide
-    });
-    const sublaneDashLength = 1.2;
-    const sublaneDashGap = 1.2;
-    const sublanePaintWidth = 0.035;
+    // A real-width center marking stays crisp at every camera angle and zoom.
+    const centerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
+    dashedStrip(ROAD_CENTER_Z, 0.067, 4.2, 3.2, 0.09, centerMat);
+
+    // Fine, low-contrast dashes show the sublanes without competing with the lane divider.
+    const sublaneMat = new THREE.MeshBasicMaterial({ color: 0xc4ccd3, transparent: true, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide });
     for (let lane = 0; lane < LANE_COUNT; lane += 1) {
       const laneMinZ = lane * LANE_WIDTH_M - LANE_WIDTH_M / 2;
       for (let track = 1; track < SUBLANE_COUNT; track += 1) {
         const z = laneMinZ + SUBLANE_WIDTH_M * track;
-        const dashPositions = [];
-        for (let x = 0; x < ROAD_LENGTH; x += sublaneDashLength + sublaneDashGap) {
-          const dashEnd = Math.min(x + sublaneDashLength, ROAD_LENGTH);
-          const halfWidth = sublanePaintWidth / 2;
-          dashPositions.push(
-            x, 0.066, z - halfWidth,
-            dashEnd, 0.066, z - halfWidth,
-            dashEnd, 0.066, z + halfWidth,
-            x, 0.066, z - halfWidth,
-            dashEnd, 0.066, z + halfWidth,
-            x, 0.066, z + halfWidth
-          );
-        }
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(dashPositions, 3));
-        g.computeVertexNormals();
-        roadGroup.add(new THREE.Mesh(g, sublaneMat));
+        dashedStrip(z, 0.068, 0.45, 1.35, 0.018, sublaneMat);
       }
     }
     worldGroup.add(roadGroup);
