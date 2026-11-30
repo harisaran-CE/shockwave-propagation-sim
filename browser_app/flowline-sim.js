@@ -333,6 +333,46 @@
     };
   }
 
+  function freeLateralIntervals(world, vehicles, vehicle, lane, targetPos) {
+    const { min, max } = lateralBounds(vehicle, lane);
+    const margin = vehicle.width / 2 + LATERAL_CLEARANCE_M / 2;
+    const obstacles = [];
+    for (const other of vehicles) {
+      if (other.id === vehicle.id) continue;
+      const longGap = Math.abs((other.position ?? 0) - targetPos) - ((other.length ?? 0) + vehicle.length) / 2;
+      if (longGap > 0.5) continue;
+      const oLat = other.lateralPositionM ?? (other.lane * LANE_WIDTH_M);
+      const oHalf = (other.width ?? 0) / 2 + margin;
+      obstacles.push([oLat - oHalf, oLat + oHalf, isHaltRequested(other)]);
+    }
+    // also treat lane edges
+    obstacles.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const iv of obstacles) {
+      if (!merged.length || iv[0] > merged[merged.length - 1][1] + 0.01) merged.push(iv.slice());
+      else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv[1]);
+    }
+    const free = [];
+    let cursor = min;
+    for (const iv of merged) {
+      if (iv[0] > cursor + 0.05) free.push([cursor, Math.min(max, iv[0])]);
+      cursor = Math.max(cursor, iv[1]);
+      if (cursor >= max) break;
+    }
+    if (cursor < max - 0.05) free.push([cursor, max]);
+    return free.filter(f => f[1] - f[0] >= 0.05);
+  }
+
+  function gapCandidates(world, vehicles, vehicle, lane) {
+    const intervals = freeLateralIntervals(world, vehicles, vehicle, lane, vehicle.position);
+    const out = [];
+    for (const [lo, hi] of intervals) {
+      out.push(lo, hi, (lo + hi) / 2);
+      for (let p = Math.ceil(lo / 0.2) * 0.2; p <= hi + 0.001; p += 0.2) out.push(p);
+    }
+    return out;
+  }
+
   function lateralTrackPositions(vehicle, lane = vehicle.lane, vehicles = null, world = null) {
     const { min, max } = lateralBounds(vehicle, lane);
     const laneCenter = lane * LANE_WIDTH_M;
@@ -340,12 +380,8 @@
       const offset = ((index + 0.5) / SUBLANE_COUNT - 0.5) * LANE_WIDTH_M;
       return Math.max(min, Math.min(max, laneCenter + offset));
     });
-    // For stopped/slow vehicles in dense queues, add gap-based candidates
     if (vehicles && vehicle.speed < 1.0) {
-      const step = 0.2;
-      for (let pos = Math.ceil(min / step) * step; pos <= max + 0.001; pos += step) {
-        positions.push(Math.max(min, Math.min(max, pos)));
-      }
+      for (const p of gapCandidates(world, vehicles, vehicle, lane)) positions.push(Math.max(min, Math.min(max, p)));
     }
     return positions.filter((position, index, values) =>
       values.findIndex((other) => Math.abs(other - position) < 0.05) === index
