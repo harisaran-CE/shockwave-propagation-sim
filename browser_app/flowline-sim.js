@@ -599,7 +599,7 @@
     if (vehicle.cooldown > 0) return null;
     if (vehicle.lateralChangeFromM !== null) {
       // cancel stalled lateral change in stopped queue so vehicle can re-evaluate
-      if (vehicle.speed < 0.5 && (vehicle.lateralStallSteps || 0) > 10) {
+      if (vehicle.speed < 0.5 && ((vehicle.lateralStallSteps || 0) > 10 || (vehicle.stuckSteps || 0) > 20)) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
         vehicle.lateralChangeElapsed = 0;
