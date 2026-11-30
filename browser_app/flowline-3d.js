@@ -864,7 +864,10 @@ import * as THREE from './vendor/three.module.min.js';
       const fittedCenter = new THREE.Vector3();
       fittedBounds.getCenter(fittedCenter);
       g.position.x += vehicle.position - fittedCenter.x;
-      g.position.z += (vehicle.lateralPositionM - fittedCenter.z) / VISUAL_LATERAL_SCALE;
+      // The road and lane centers are stretched by the parent group's visual Z scale.
+      // Center the vehicle on that same visual coordinate; using raw meters here
+      // pulled both simulation lanes toward the center of the widened road.
+      g.position.z += (visualZ(vehicle.lateralPositionM) - fittedCenter.z) / VISUAL_LATERAL_SCALE;
       g.updateMatrixWorld(true);
       for (const wheel of g.userData.wheels || []) {
         for (const part of wheel.children) part.scale.set(1, 1, g.scale.x / sy);
