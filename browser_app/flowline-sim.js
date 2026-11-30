@@ -619,17 +619,15 @@
         const sameLanePassClear = !needsClosureMerge && (() => {
           for (const sl of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
             if (Math.abs(sl - vehicle.lateralPositionM) < 0.2) continue;
-            let { leader: slL, follower: slF } = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, sl, null, passTarget.id);
+            const n = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, sl, null, passTarget.id);
             const slClear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, sl, LANE_CHANGE_DURATION, passTarget.id);
-            const slSafe = slClear && safeGaps(vehicle, slL, slF, SAFE_FOLLOWER_DECELERATION, passTarget.id);
-            if (slClear && slSafe) {
-              const slGain = idm(vehicle, slL) - currentAcceleration;
-              if (slGain >= -0.5) return true;
-            }
+            const slSafe = slClear && safeGaps(vehicle, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
+            if (slClear && slSafe && idm(vehicle, n.leader) - currentAcceleration >= -0.5) return true;
           }
           return false;
         })();
-        const laneChangePenalty = sameLanePassClear ? 4.0 : 0.8;
+        const stuckLong = (vehicle.stuckSteps || 0) > 20;
+        const laneChangePenalty = (!stuckLong && sameLanePassClear) ? 2.5 : 0;
         const score = decisionGain - laneChangePenalty
           - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
         const stoppedEscape = !needsClosureMerge && vehicle.speed < 0.5
