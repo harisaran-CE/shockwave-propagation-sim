@@ -576,10 +576,13 @@ import * as THREE from './vendor/three.module.min.js';
       for (const ind of g.userData.indicators?.left || []) { ind.material.emissiveIntensity = leftOn ? 2.2 : 0.0; ind.material.opacity = leftOn ? 1 : 0.35; }
       for (const ind of g.userData.indicators?.right || []) { ind.material.emissiveIntensity = rightOn ? 2.2 : 0.0; ind.material.opacity = rightOn ? 1 : 0.35; }
 
-      // Wheel rotation
-      const speed = vehicle.speed || 0;
+      // Spin wheels only when the vehicle actually changes position. The reported
+      // speed can remain nonzero in a paused frame, so it is not a reliable visual cue.
+      const previousWheelPosition = g.userData.lastWheelPosition ?? vehicle.position;
+      const distanceMoved = vehicle.position - previousWheelPosition;
+      g.userData.lastWheelPosition = vehicle.position;
       const radius = wheelRadiusByKind[vehicle.kind] || 0.35;
-      const rotDelta = (speed / Math.max(0.1, radius)) * delta;
+      const rotDelta = distanceMoved / Math.max(0.1, radius);
       for (const w of g.userData.wheels) w.rotation.z -= rotDelta;
 
       // Brake lights
