@@ -42,6 +42,9 @@ import * as THREE from './vendor/three.module.min.js';
 
   let renderer, scene, camera, orthoCamera, perspCamera;
   let environmentTarget;
+  let composer, bloomPass, renderPass, gltfLoader, rgbeLoader;
+  let addonInitPromise = null;
+  const loadedVehicleModels = new Map();
   let worldGroup;
   let initialized = false, active = false, frame = null;
   let animationFrame = 0, lastTime = 0, fpsStart = 0, fpsFrames = 0;
@@ -111,6 +114,189 @@ import * as THREE from './vendor/three.module.min.js';
     texture.dispose();
     generator.dispose();
     return target;
+  }
+
+  async function initializeRenderAddons() {
+    if (addonInitPromise) return addonInitPromise;
+    addonInitPromise = (async () => {
+      try {
+        const [gltfModule, rgbeModule, composerModule, renderModule, bloomModule, outputModule] = await Promise.all([
+          import('three/addons/loaders/GLTFLoader.js'),
+          import('three/addons/loaders/RGBELoader.js'),
+          import('three/addons/postprocessing/EffectComposer.js'),
+          import('three/addons/postprocessing/RenderPass.js'),
+          import('three/addons/postprocessing/UnrealBloomPass.js'),
+          import('three/addons/postprocessing/OutputPass.js')
+        ]);
+        gltfLoader = new gltfModule.GLTFLoader();
+        rgbeLoader = new rgbeModule.RGBELoader();
+        composer = new composerModule.EffectComposer(renderer);
+        renderPass = new renderModule.RenderPass(scene, camera);
+        bloomPass = new bloomModule.UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.35, 0.88);
+        composer.addPass(renderPass);
+        composer.addPass(bloomPass);
+        composer.addPass(new outputModule.OutputPass());
+        resize();
+        await Promise.all([loadHdrEnvironment(), loadVehicleModels()]);
+      } catch (error) {
+        // Optional CDN add-ons may be unavailable offline; procedural PBR and fallback meshes remain active.
+        console.warn('Optional Flowline 3D add-ons unavailable; using built-in renderer and vehicle meshes.', error);
+      }
+    })();
+    return addonInitPromise;
+  }
+
+  async function loadHdrEnvironment() {
+    if (!rgbeLoader || !renderer || !scene) return;
+    try {
+      const hdr = await rgbeLoader.loadAsync(new URL('./assets/env.hdr', import.meta.url).href);
+      const generator = new THREE.PMREMGenerator(renderer);
+      generator.compileEquirectangularShader();
+      const target = generator.fromEquirectangular(hdr);
+      generator.dispose();
+      hdr.dispose();
+      environmentTarget?.dispose();
+      environmentTarget = target;
+      scene.environment = target.texture;
+    } catch (_) {
+      // Keep the procedural sky-horizon-asphalt PMREM fallback.
+    }
+  }
+
+  function normalizeVehicleModel(model, kind) {
+    model.updateMatrixWorld(true);
+    let bounds = new THREE.Box3().setFromObject(model);
+    let size = new THREE.Vector3();
+    bounds.getSize(size);
+    // GLTF convention is +Z forward; turn that axis onto the simulation's +X if needed.
+    if (size.z > size.x) model.rotation.y = Math.PI / 2;
+    model.updateMatrixWorld(true);
+    bounds = new THREE.Box3().setFromObject(model);
+    const center = new THREE.Vector3();
+    bounds.getCenter(center);
+    model.position.x -= center.x;
+    model.position.z -= center.z;
+    model.position.y -= bounds.min.y;
+    model.updateMatrixWorld(true);
+    bounds.setFromObject(model);
+    bounds.getSize(size);
+    const wheels = [];
+    model.traverse((node) => {
+      if (node !== model && /wheel|tire|rim/i.test(node.name)) wheels.push(node);
+      if (!node.isMesh) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+      const upgrade = (source) => {
+        const material = source.clone();
+        material.envMapIntensity = Math.max(material.envMapIntensity || 0, 1.15);
+        if (/body|paint|shell|carrocer|chassis|cab/i.test(node.name)) {
+          const physical = new THREE.MeshPhysicalMaterial().copy(material);
+          physical.clearcoat = 1;
+          physical.clearcoatRoughness = 0.08;
+          if (physical.metalness < 0.2) physical.metalness = 0.65;
+          return physical;
+        }
+        return material;
+      };
+      node.material = Array.isArray(node.material) ? node.material.map(upgrade) : upgrade(node.material);
+    });
+    return {
+      model, wheels,
+      baseDimensions: { length: Math.max(0.01, size.x), height: Math.max(0.01, size.y), width: Math.max(0.01, size.z) },
+      kind
+    };
+  }
+
+  function addModelSignalLights(group, dimensions) {
+    const indicators = { left: [], right: [] };
+    const addLens = (x, y, z, color, emissive, size, bucket) => {
+      const mat = new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: 0.15, toneMapped: false });
+      const lens = new THREE.Mesh(new THREE.SphereGeometry(size, 10, 8), mat);
+      lens.position.set(x, y, z);
+      group.add(lens);
+      bucket?.push(lens);
+      return lens;
+    };
+    const frontX = dimensions.length / 2 - Math.max(0.06, dimensions.length * 0.02);
+    const rearX = -frontX;
+    const z = dimensions.width * 0.34;
+    const y = Math.min(dimensions.height * 0.4, 1.05);
+    const headlights = [addLens(frontX, y, z, 0xfff2c2, 0xffe7ad, 0.035), addLens(frontX, y, -z, 0xfff2c2, 0xffe7ad, 0.035)];
+    const tailL = addLens(rearX, y, z, 0x7b1010, 0xff1808, 0.03);
+    const tailR = addLens(rearX, y, -z, 0x7b1010, 0xff1808, 0.03);
+    const highStop = addLens(rearX, Math.min(dimensions.height * 0.78, dimensions.height - 0.06), 0, 0x7b1010, 0xff1808, 0.025);
+    for (const side of [-1, 1]) {
+      const bucket = side < 0 ? indicators.left : indicators.right;
+      addLens(frontX, y * 0.88, side * (dimensions.width * 0.47), 0xff9f22, 0xff8800, 0.02, bucket);
+      addLens(rearX, y * 0.88, side * (dimensions.width * 0.47), 0xff9f22, 0xff8800, 0.02, bucket);
+    }
+    group.userData.headlights = headlights;
+    group.userData.indicators = indicators;
+    group.userData.tailL = tailL;
+    group.userData.tailR = tailR;
+    group.userData.highStop = highStop;
+  }
+
+  async function loadVehicleModels() {
+    if (!gltfLoader) return;
+    const kinds = ['car', 'motorcycle', 'rickshaw', 'bus', 'truck'];
+    await Promise.all(kinds.map(async (kind) => {
+      try {
+        let template = loadedVehicleModels.get(kind);
+        if (!template) {
+          const gltf = await gltfLoader.loadAsync(new URL(`./assets/models/${kind}.glb`, import.meta.url).href);
+          template = normalizeVehicleModel(gltf.scene, kind);
+          loadedVehicleModels.set(kind, template);
+        }
+        const pool = vehiclePools[kind] || [];
+        for (const group of pool) {
+          const body = group.userData.sprungBody;
+          const removeFallback = (root) => {
+            root.traverse((node) => {
+              node.geometry?.dispose();
+              if (node.material) {
+                for (const material of (Array.isArray(node.material) ? node.material : [node.material])) material.dispose();
+              }
+            });
+            root.parent?.remove(root);
+          };
+          for (const child of [...group.children]) {
+            if (child !== group.userData.shadow && child !== body) removeFallback(child);
+          }
+          for (const child of [...body.children]) removeFallback(child);
+          const model = template.model.clone(true);
+          body.add(model);
+          group.userData.baseDimensions = { ...template.baseDimensions };
+          const wheelNodes = [];
+          model.traverse((node) => { if (node !== model && /wheel|tire|rim/i.test(node.name)) wheelNodes.push(node); });
+          const wheelRoots = wheelNodes.filter((node) => {
+            let parent = node.parent;
+            while (parent && parent !== model) {
+              if (/wheel|tire|rim/i.test(parent.name)) return false;
+              parent = parent.parent;
+            }
+            return true;
+          });
+          group.updateMatrixWorld(true);
+          model.updateMatrixWorld(true);
+          for (const wheel of wheelRoots) {
+            wheel.updateWorldMatrix(true, false);
+            const wheelMatrix = group.matrixWorld.clone().invert().multiply(wheel.matrixWorld.clone());
+            wheel.parent.remove(wheel);
+            group.add(wheel);
+            wheelMatrix.decompose(wheel.position, wheel.quaternion, wheel.scale);
+          }
+          group.userData.wheels = wheelRoots;
+          group.userData.loadedModel = model;
+          group.userData.shadow.geometry.dispose();
+          group.userData.shadow.geometry = new THREE.PlaneGeometry(template.baseDimensions.length * 0.92, template.baseDimensions.width * 0.88);
+          addModelSignalLights(body, template.baseDimensions);
+          for (const key of ['headlights', 'indicators', 'tailL', 'tailR', 'highStop']) group.userData[key] = body.userData[key];
+        }
+      } catch (_) {
+        // Missing or invalid .glb files use the sculpted built-in mesh without interrupting the viewport.
+      }
+    }));
   }
 
   function textureFromCanvas(width, height, paint) {
@@ -572,6 +758,17 @@ import * as THREE from './vendor/three.module.min.js';
     group.add(shadow);
     group.userData.shadow = shadow;
 
+    const sprungBody = new THREE.Group();
+    const wheelSet = new Set(wheels);
+    for (const child of [...group.children]) {
+      if (child !== shadow && !wheelSet.has(child)) {
+        group.remove(child);
+        sprungBody.add(child);
+      }
+    }
+    group.add(sprungBody);
+    group.userData.sprungBody = sprungBody;
+
     return group;
   }
 
@@ -622,14 +819,7 @@ import * as THREE from './vendor/three.module.min.js';
       if (g.userData.cabPaint) g.userData.cabPaint.color.setHex(vColor);
 
       const base = g.userData.baseDimensions;
-      const sx = vehicle.length / base.length;
-      const sz = vehicle.width / base.width;
       const sy = (TARGET_HEIGHT[vehicle.kind] || base.height || 1.5) / (base.height || 1.5);
-      // The scene widens laterally, so cancel that scale for vehicle bodies and shadows.
-      g.scale.set(sx, sy, sz / VISUAL_LATERAL_SCALE);
-      for (const wheel of g.userData.wheels || []) {
-        for (const part of wheel.children) part.scale.set(1, 1, sx / sy);
-      }
 
       // No smoothing lag on first frame for this id or after reset.
       const hasPrev = prevLateral.has(vehicle.id);
@@ -648,11 +838,37 @@ import * as THREE from './vendor/three.module.min.js';
         -Math.atan2(steeringRate, Math.max(2, vehicle.speed || 0)) + intentYaw));
       const yawDamp = 1 - Math.exp(-10 * delta);
       g.userData.yaw = (g.userData.yaw ?? 0) + (targetYaw - (g.userData.yaw ?? 0)) * yawDamp;
-      const pitch = 0;
-      g.rotation.y = g.userData.yaw;
-      g.rotation.x = pitch;
-      g.rotation.z = 0;
+      const body = g.userData.sprungBody;
+      const pitch = Math.max(-0.035, Math.min(0.035, (vehicle.acceleration || 0) * 0.006));
+      const roll = Math.max(-0.025, Math.min(0.025, -(vehicle.lateralSpeedMps || 0) * 0.012));
+      body.rotation.y = g.userData.yaw;
+      body.rotation.x += (roll - body.rotation.x) * yawDamp;
+      body.rotation.z += (pitch - body.rotation.z) * yawDamp;
+      g.rotation.set(0, 0, 0);
       g.position.set(vehicle.position, 0.05, vehicle.lateralPositionM);
+
+      // Fit the posed body and planted wheels back to the exact simulation footprint.
+      // worldGroup expands Z visually, so its scale is included in the measured width.
+      g.scale.set(1, sy, 1);
+      g.updateMatrixWorld(true);
+      const posedBounds = new THREE.Box3().setFromObject(g);
+      const posedSize = new THREE.Vector3();
+      posedBounds.getSize(posedSize);
+      g.scale.set(
+        vehicle.length / Math.max(0.001, posedSize.x),
+        sy,
+        vehicle.width / Math.max(0.001, posedSize.z)
+      );
+      g.updateMatrixWorld(true);
+      const fittedBounds = new THREE.Box3().setFromObject(g);
+      const fittedCenter = new THREE.Vector3();
+      fittedBounds.getCenter(fittedCenter);
+      g.position.x += vehicle.position - fittedCenter.x;
+      g.position.z += (vehicle.lateralPositionM - fittedCenter.z) / VISUAL_LATERAL_SCALE;
+      g.updateMatrixWorld(true);
+      for (const wheel of g.userData.wheels || []) {
+        for (const part of wheel.children) part.scale.set(1, 1, g.scale.x / sy);
+      }
 
       for (const fw of g.userData.frontWheels || []) fw.rotation.y = targetYaw * 1.4;
       const blinkOn = Math.floor(performance.now() / 450) % 2 === 0;
@@ -763,6 +979,8 @@ import * as THREE from './vendor/three.module.min.js';
     environmentTarget?.dispose();
     environmentTarget = null;
     renderer?.dispose();
+    composer?.dispose();
+    composer = null; renderPass = null; bloomPass = null; addonInitPromise = null;
     trailPool.length = 0; trailMaterials.clear(); trailGeometry = null; prevLateral.clear();
     if (speedLabel?.element) speedLabel.element.remove();
     if (eventLabel?.element) eventLabel.element.remove();
@@ -890,7 +1108,12 @@ import * as THREE from './vendor/three.module.min.js';
       } else if (eventLabel?.element) {
         eventLabel.element.style.display = 'none';
       }
-      renderer.render(scene, camera);
+      if (composer && renderPass) {
+        renderPass.camera = camera;
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
       if (now - fpsStart > 1500) {
         const fps = fpsFrames * 1000 / Math.max(1, now - fpsStart);
         if (fps < 32) enableLowGraphics(true);
@@ -908,6 +1131,8 @@ import * as THREE from './vendor/three.module.min.js';
     renderer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     if (renderer) {
       renderer.shadowMap.enabled = !value;
+      composer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      if (bloomPass) bloomPass.enabled = !value;
     }
   }
 
@@ -937,7 +1162,7 @@ import * as THREE from './vendor/three.module.min.js';
     }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
+    renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -987,6 +1212,7 @@ import * as THREE from './vendor/three.module.min.js';
     worldGroup.add(flashRing);
     initialized = true;
     enableLowGraphics(false);
+    void initializeRenderAddons();
     return true;
   }
 
@@ -995,6 +1221,7 @@ import * as THREE from './vendor/three.module.min.js';
     const bounds = canvas.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     renderer.setSize(bounds.width, bounds.height, false);
+    composer?.setSize(bounds.width, bounds.height);
     const aspect = bounds.width / bounds.height;
     perspCamera.aspect = aspect;
     perspCamera.updateProjectionMatrix();
