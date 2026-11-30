@@ -92,6 +92,70 @@
       ? vehicle.desiredSpeed : vehicle.requestedSpeedKmh / 3.6;
   }
 
+  function findLateralYield(world, vehicles, blocker, forVehicle, targetLat, duration) {
+    if (isHaltRequested(blocker)) return null;
+    if (blocker.speed > 0.8) return null;
+    if (blocker.lateralChangeFromM !== null) return null;
+    const { min, max } = lateralBounds(blocker, blocker.lane);
+    const step = 0.25;
+    const candidates = [];
+    for (let pos = Math.ceil(min / step) * step; pos <= max + 0.001; pos += step) {
+      const p = Math.max(min, Math.min(max, pos));
+      if (Math.abs(p - blocker.lateralPositionM) < 0.1) continue;
+      // must move away from forVehicle's target path
+      const distNow = Math.abs(blocker.lateralPositionM - targetLat);
+      const distNew = Math.abs(p - targetLat);
+      if (distNew <= distNow) continue;
+      candidates.push(p);
+    }
+    candidates.sort((a, b) => Math.abs(a - blocker.lateralPositionM) - Math.abs(b - blocker.lateralPositionM));
+    for (const cand of candidates) {
+      if (!lateralPathIsClear(world, vehicles, blocker, blocker.lane, cand, duration, forVehicle.passingTargetId)) continue;
+      const { leader, follower } = laneNeighbors(world, vehicles, blocker.lane, blocker.position, blocker.id, cand, null, blocker.passingTargetId);
+      if (!safeGaps(blocker, leader, follower, SAFE_FOLLOWER_DECELERATION, blocker.passingTargetId)) continue;
+      return cand;
+    }
+    return null;
+  }
+
+  function tryCooperativeYield(world, state, vehicle, targetLane, targetLateralPositionM, duration) {
+    if (vehicle.speed >= 0.5) return false;
+    const startLat = vehicle.lateralPositionM;
+    const minLat = Math.min(startLat, targetLateralPositionM);
+    const maxLat = Math.max(startLat, targetLateralPositionM);
+    const blockers = [];
+    for (const other of state.vehicles) {
+      if (other.id === vehicle.id) continue;
+      if (isHaltRequested(other)) continue;
+      if ((other.speed || 0) > 0.8) continue;
+      if (other.lateralChangeFromM !== null) continue;
+      const oLat = other.lateralPositionM ?? 0;
+      const inBand = oLat >= minLat - 0.5 && oLat <= maxLat + 0.5;
+      if (!inBand) continue;
+      const longGap = Math.abs(other.position - vehicle.position) - (other.length + vehicle.length) / 2;
+      if (longGap > 0.5) continue;
+      const latGap = Math.abs(oLat - targetLateralPositionM) - ((other.width ?? 0) + vehicle.width) / 2;
+      if (latGap < LATERAL_CLEARANCE_M) blockers.push(other);
+    }
+    if (blockers.length === 0 || blockers.length > 2) return false;
+    // try to yield blockers
+    const yields = [];
+    for (const blocker of blockers) {
+      const yieldLat = findLateralYield(world, state.vehicles, blocker, vehicle, targetLateralPositionM, duration);
+      if (yieldLat === null) return false;
+      yields.push({ blocker, yieldLat });
+    }
+    // apply yields - physically: stopped vehicle creeps laterally at capped speed, no longitudinal motion
+    for (const { blocker, yieldLat } of yields) {
+      blocker.lateralChangeFromM = blocker.lateralPositionM;
+      blocker.lateralChangeTargetM = yieldLat;
+      blocker.lateralChangeElapsed = 0;
+      blocker.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(yieldLat - blocker.lateralPositionM) / 0.5);
+      blocker.cooldown = Math.max(blocker.cooldown, 20);
+    }
+    return true;
+  }
+
   function isHaltRequested(vehicle) {
     return !!vehicle && vehicle.kind !== 'barrier' && vehicle.requestedSpeedKmh === 0;
   }
@@ -220,15 +284,23 @@
     };
   }
 
-  function lateralTrackPositions(vehicle, lane = vehicle.lane) {
+  function lateralTrackPositions(vehicle, lane = vehicle.lane, vehicles = null, world = null) {
     const { min, max } = lateralBounds(vehicle, lane);
     const laneCenter = lane * LANE_WIDTH_M;
-    return Array.from({ length: SUBLANE_COUNT }, (_, index) => {
+    const positions = Array.from({ length: SUBLANE_COUNT }, (_, index) => {
       const offset = ((index + 0.5) / SUBLANE_COUNT - 0.5) * LANE_WIDTH_M;
       return Math.max(min, Math.min(max, laneCenter + offset));
-    }).filter((position, index, positions) =>
-      positions.findIndex((other) => Math.abs(other - position) < 0.05) === index
-    );
+    });
+    // For stopped/slow vehicles in dense queues, add gap-based candidates
+    if (vehicles && vehicle.speed < 1.0) {
+      const step = 0.2;
+      for (let pos = Math.ceil(min / step) * step; pos <= max + 0.001; pos += step) {
+        positions.push(Math.max(min, Math.min(max, pos)));
+      }
+    }
+    return positions.filter((position, index, values) =>
+      values.findIndex((other) => Math.abs(other - position) < 0.05) === index
+    ).sort((a, b) => a - b);
   }
 
   function lateralPathIsClear(
@@ -469,19 +541,26 @@
     const currentAcceleration = idm(vehicle, currentLeader);
     let best = null;
     if ((needsPass || blockedBySlowLeader) && !needsClosureMerge) {
-      for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane)) {
+      for (const lateralPositionM of lateralTrackPositions(vehicle, vehicle.lane, state.vehicles, world)) {
         if (Math.abs(lateralPositionM - vehicle.lateralPositionM) < 0.35
           || !lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
             LANE_CHANGE_DURATION, passTarget.id)) continue;
-        const { leader, follower } = laneNeighbors(
+        let { leader, follower } = laneNeighbors(
           world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
         );
-        if (!lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
-          LANE_CHANGE_DURATION, passTarget.id)
-          || !safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id)) {
-          continue;
+        let clear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM,
+          LANE_CHANGE_DURATION, passTarget.id);
+        let safe = clear && safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
+        if ((!clear || !safe) && vehicle.speed < 0.5) {
+          if (tryCooperativeYield(world, state, vehicle, vehicle.lane, lateralPositionM, LANE_CHANGE_DURATION)) {
+            const n2 = laneNeighbors(world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id, lateralPositionM, null, passTarget.id);
+            leader = n2.leader; follower = n2.follower;
+            clear = lateralPathIsClear(world, state.vehicles, vehicle, vehicle.lane, lateralPositionM, LANE_CHANGE_DURATION, passTarget.id);
+            safe = clear && safeGaps(vehicle, leader, follower, SAFE_FOLLOWER_DECELERATION, passTarget.id);
+          }
         }
+        if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const score = gain - Math.abs(lateralPositionM - vehicle.lateralPositionM) * 0.05;
         const recentReverse = (state.time - (vehicle.lastLateralCompletedTime || -Infinity)) < 4.0
@@ -512,18 +591,26 @@
         && world.barrierPositionM - vehicle.position - vehicle.length / 2
           <= closureDecisionDistance;
       if (laneClosesAhead) continue;
-      for (const lateralPositionM of lateralTrackPositions(vehicle, lane)) {
-        const { leader, follower } = laneNeighbors(
+      for (const lateralPositionM of lateralTrackPositions(vehicle, lane, state.vehicles, world)) {
+        let { leader, follower } = laneNeighbors(
           world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM,
           null, passTarget.id
         );
-        const clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
+        let clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM,
           LANE_CHANGE_DURATION, passTarget.id);
-        const safe = safeGaps(
+        let safe = clear && safeGaps(
             vehicle, leader, follower,
             needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION,
             passTarget.id
           );
+        if ((!clear || !safe) && vehicle.speed < 0.5) {
+          if (tryCooperativeYield(world, state, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION)) {
+            const n2 = laneNeighbors(world, state.vehicles, lane, vehicle.position, vehicle.id, lateralPositionM, null, passTarget.id);
+            leader = n2.leader; follower = n2.follower;
+            clear = lateralPathIsClear(world, state.vehicles, vehicle, lane, lateralPositionM, LANE_CHANGE_DURATION, passTarget.id);
+            safe = clear && safeGaps(vehicle, leader, follower, needsClosureMerge ? 0.5 : SAFE_FOLLOWER_DECELERATION, passTarget.id);
+          }
+        }
         if (!clear || !safe) continue;
         const gain = idm(vehicle, leader) - currentAcceleration;
         const closureGain = needsClosureMerge
