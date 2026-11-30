@@ -543,7 +543,8 @@ import * as THREE from './vendor/three.module.min.js';
       const sx = vehicle.length / base.length;
       const sz = vehicle.width / base.width;
       const sy = (TARGET_HEIGHT[vehicle.kind] || base.height || 1.5) / (base.height || 1.5);
-      g.scale.set(sx, sy, sz);
+      // The scene widens laterally, so cancel that scale for vehicle bodies and shadows.
+      g.scale.set(sx, sy, sz / VISUAL_LATERAL_SCALE);
       for (const wheel of g.userData.wheels || []) {
         for (const part of wheel.children) part.scale.set(1, 1, sx / sy);
       }
