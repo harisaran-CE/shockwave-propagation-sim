@@ -205,6 +205,70 @@
     return true;
   }
 
+  function tryGlobalQueueRelax(world, state) {
+    // Bounded cooperative reshuffle for stopped queues. No halted movement, no longitudinal motion.
+    const movers = state.vehicles
+      .filter(v => !isHaltRequested(v) && v.speed < 0.3 && v.lateralChangeFromM === null && (v.stuckSteps || 0) > 20)
+      .sort((a, b) => a.position - b.position || a.id - b.id);
+    for (const v of movers) {
+      const candidates = lateralTrackPositions(v, v.lane, state.vehicles, world)
+        .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.1);
+      for (const lat of candidates) {
+        if (lateralPathIsClear(world, state.vehicles, v, v.lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
+          const n = laneNeighbors(world, state.vehicles, v.lane, v.position, v.id, lat, null, v.passingTargetId);
+          if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
+            v.lateralChangeFromM = v.lateralPositionM;
+            v.lateralChangeTargetM = lat;
+            v.lateralChangeElapsed = 0;
+            v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
+            v.cooldown = Math.max(v.cooldown, 10);
+            return;
+          }
+        } else {
+          // try yielding blockers
+          const backup = snapshotYields(state.vehicles);
+          if (tryCooperativeYield(world, state, v, v.lane, lat, LANE_CHANGE_DURATION)) {
+            if (lateralPathIsClear(world, state.vehicles, v, v.lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
+              const n = laneNeighbors(world, state.vehicles, v.lane, v.position, v.id, lat, null, v.passingTargetId);
+              if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
+                v.lateralChangeFromM = v.lateralPositionM;
+                v.lateralChangeTargetM = lat;
+                v.lateralChangeElapsed = 0;
+                v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
+                v.cooldown = Math.max(v.cooldown, 10);
+                clearYieldBackups(state.vehicles);
+                return;
+              }
+            }
+            restoreYields(state.vehicles, backup);
+          } else {
+            restoreYields(state.vehicles, backup);
+          }
+        }
+      }
+    }
+  }
+
+  function snapshotYields(vehicles) {
+    return vehicles.map(v => ({
+      id: v.id, from: v.lateralChangeFromM, target: v.lateralChangeTargetM,
+      elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, cooldown: v.cooldown
+    }));
+  }
+  function restoreYields(vehicles, snap) {
+    const byId = new Map(snap.map(s => [s.id, s]));
+    for (const v of vehicles) {
+      const s = byId.get(v.id);
+      if (!s) continue;
+      v.lateralChangeFromM = s.from; v.lateralChangeTargetM = s.target;
+      v.lateralChangeElapsed = s.elapsed; v.lateralChangeDuration = s.dur; v.cooldown = s.cooldown;
+      v._yieldBackup = null;
+    }
+  }
+  function clearYieldBackups(vehicles) {
+    for (const v of vehicles) v._yieldBackup = null;
+  }
+
   function isHaltRequested(vehicle) {
     return !!vehicle && vehicle.kind !== 'barrier' && vehicle.requestedSpeedKmh === 0;
   }
@@ -1056,6 +1120,7 @@
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
     recordPreImpactSample(state);
+    tryGlobalQueueRelax(world, state);
     const proposals = state.vehicles.map((vehicle) => proposalFor(world, state, vehicle)).filter(Boolean);
     proposals.sort((a, b) => b.gain - a.gain || a.vehicle.id - b.vehicle.id);
     for (const proposal of proposals) {
