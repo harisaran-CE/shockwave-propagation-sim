@@ -242,6 +242,7 @@
               v.cooldown = 0;
               v.lateralStallSteps = 0;
               v.stuckSteps = Math.max(0, (v.stuckSteps || 0) - 10);
+              v.returnLane = null; v.returnLateralPositionM = null; v.passingTargetId = null; v.passedTarget = false; v.passedTargetTime = null;
               clearYieldBackups(state.vehicles);
               moved = true; moves++;
               break;
