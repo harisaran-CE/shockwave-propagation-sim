@@ -207,21 +207,23 @@
 
   function tryGlobalQueueRelax(world, state) {
     const movers = state.vehicles
-      .filter(v => !isHaltRequested(v) && v.speed < 0.3 && (v.stuckSteps || 0) > 10)
+      .filter(v => !isHaltRequested(v) && v.speed < 0.5 && (v.stuckSteps || 0) > 8)
       .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
     let moves = 0;
     for (const v of movers) {
-      if (moves >= 6) break;
+      if (moves >= 8) break;
       const wasChanging = v.lateralChangeFromM !== null;
-      const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, lane: v.lane };
-      if (wasChanging && (v.lateralStallSteps || 0) < 5 && (v.stuckSteps || 0) < 60) continue;
+      const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, lane: v.lane, lcFrom: v.laneChangeFrom, lcElapsed: v.laneChangeElapsed };
       if (wasChanging) { v.lateralChangeFromM = null; v.lateralChangeTargetM = null; v.lateralChangeElapsed = 0; }
       const lanes = [v.lane, v.lane === 0 ? 1 : 0];
       let moved = false;
       for (const lane of lanes) {
         const candidates = lateralTrackPositions(v, lane, state.vehicles, world)
           .filter(lat => Math.abs(lat - v.lateralPositionM) > 0.08 || lane !== v.lane)
-          .sort((a, b) => Math.abs(a - v.lateralPositionM) - Math.abs(b - v.lateralPositionM));
+          .sort((a, b) => {
+            const da = Math.abs(a - v.lateralPositionM), db = Math.abs(b - v.lateralPositionM);
+            return da - db;
+          });
         for (const lat of candidates) {
           const backup = snapshotYields(state.vehicles);
           const ok = lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)
@@ -234,8 +236,9 @@
               v.lateralChangeTargetM = lat;
               v.lateralChangeElapsed = 0;
               v.lateralChangeDuration = Math.max(LANE_CHANGE_DURATION, Math.abs(lat - v.lateralPositionM) / 0.5);
-              v.cooldown = Math.max(v.cooldown, 10);
+              v.cooldown = 0;
               v.lateralStallSteps = 0;
+              v.stuckSteps = Math.max(0, (v.stuckSteps || 0) - 20);
               clearYieldBackups(state.vehicles);
               moved = true; moves++;
               break;
@@ -245,7 +248,7 @@
         }
         if (moved) break;
       }
-      if (!moved && wasChanging) { v.lane = orig.lane; v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
+      if (!moved && wasChanging) { v.lane = orig.lane; v.laneChangeFrom = orig.lcFrom; v.laneChangeElapsed = orig.lcElapsed; v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
     }
   }
 
