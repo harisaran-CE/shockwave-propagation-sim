@@ -12,7 +12,7 @@ import * as THREE from './vendor/three.module.min.js';
   const { ROAD_LENGTH, LANE_WIDTH_M, SUBLANE_COUNT } = window.FlowlineSim;
   const LANE_COUNT = 2;
   const SUBLANE_WIDTH_M = LANE_WIDTH_M / SUBLANE_COUNT;
-  const VISUAL_LATERAL_SCALE = 3;
+  const VISUAL_LATERAL_SCALE = 4.05;
   const visualZ = (meters) => meters * VISUAL_LATERAL_SCALE;
   const ROAD_WIDTH = LANE_COUNT * LANE_WIDTH_M;
   const ROAD_MIN_Z = -LANE_WIDTH_M / 2;
