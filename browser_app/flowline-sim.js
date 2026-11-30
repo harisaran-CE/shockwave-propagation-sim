@@ -596,9 +596,9 @@
 
   function proposalFor(world, state, vehicle) {
     if (isHaltRequested(vehicle)) return null;
-    if (vehicle.cooldown > 0) return null;
+    if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
+    if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.lateralChangeFromM !== null) {
-      // cancel stalled lateral change in stopped queue so vehicle can re-evaluate
       if (vehicle.speed < 0.5 && ((vehicle.lateralStallSteps || 0) > 10 || (vehicle.stuckSteps || 0) > 20)) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
@@ -607,6 +607,10 @@
       } else {
         return null;
       }
+    }
+    if ((vehicle.stuckSteps || 0) > 40) {
+      vehicle.returnLane = null; vehicle.returnLateralPositionM = null;
+      vehicle.passingTargetId = null; vehicle.passedTarget = false; vehicle.passedTargetTime = null;
     }
     let { leader: currentLeader } = laneNeighbors(
       world, state.vehicles, vehicle.lane, vehicle.position, vehicle.id
