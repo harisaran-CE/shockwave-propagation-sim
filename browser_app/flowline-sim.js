@@ -211,13 +211,12 @@
       .sort((a, b) => (b.stuckSteps || 0) - (a.stuckSteps || 0) || a.position - b.position || a.id - b.id);
     let moves = 0;
     for (const v of movers) {
-      if (moves >= 3) break;
+      if (moves >= 6) break;
       const wasChanging = v.lateralChangeFromM !== null;
-      const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration };
+      const orig = { from: v.lateralChangeFromM, target: v.lateralChangeTargetM, elapsed: v.lateralChangeElapsed, dur: v.lateralChangeDuration, lane: v.lane };
       if (wasChanging && (v.lateralStallSteps || 0) < 5 && (v.stuckSteps || 0) < 60) continue;
       if (wasChanging) { v.lateralChangeFromM = null; v.lateralChangeTargetM = null; v.lateralChangeElapsed = 0; }
-      const lanes = [v.lane];
-      if ((v.stuckSteps || 0) > 40) for (const ln of [v.lane - 1, v.lane + 1]) { if (ln >= 0 && ln <= 1) lanes.push(ln); }
+      const lanes = [v.lane, v.lane === 0 ? 1 : 0];
       let moved = false;
       for (const lane of lanes) {
         const candidates = lateralTrackPositions(v, lane, state.vehicles, world)
@@ -230,7 +229,7 @@
           if (ok && lateralPathIsClear(world, state.vehicles, v, lane, lat, LANE_CHANGE_DURATION, v.passingTargetId)) {
             const n = laneNeighbors(world, state.vehicles, lane, v.position, v.id, lat, null, v.passingTargetId);
             if (safeGaps(v, n.leader, n.follower, SAFE_FOLLOWER_DECELERATION, v.passingTargetId)) {
-              v.lane = lane;
+              if (lane !== v.lane) { v.lane = lane; v.laneChangeFrom = orig.lane; v.laneChangeElapsed = 0; }
               v.lateralChangeFromM = v.lateralPositionM;
               v.lateralChangeTargetM = lat;
               v.lateralChangeElapsed = 0;
@@ -246,7 +245,7 @@
         }
         if (moved) break;
       }
-      if (!moved && wasChanging) { v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
+      if (!moved && wasChanging) { v.lane = orig.lane; v.lateralChangeFromM = orig.from; v.lateralChangeTargetM = orig.target; v.lateralChangeElapsed = orig.elapsed; v.lateralChangeDuration = orig.dur; }
     }
   }
 
@@ -1284,7 +1283,10 @@
         vehicle.returnLane = null;
         vehicle.returnLateralPositionM = null;
       }
-      vehicle.cooldown = Math.max(0, vehicle.cooldown - 1);
+      if (vehicle.cooldown > 0) {
+        if ((vehicle.stuckSteps || 0) > 40) vehicle.cooldown = 0;
+        else { vehicle.cooldown -= 1; }
+      }
       if (!isHaltRequested(vehicle) && vehicle.speed < 0.2 && (vehicle.lateralChangeFromM === null || (vehicle.lateralStallSteps || 0) > 10)) {
         vehicle.stuckSteps = (vehicle.stuckSteps || 0) + 1;
       } else if (vehicle.speed >= 0.5) {
