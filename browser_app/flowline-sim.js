@@ -96,26 +96,27 @@
     if (isHaltRequested(blocker)) return null;
     if ((blocker.speed || 0) > 0.8) return null;
     if (blocker.lateralChangeFromM !== null) return null;
-    if (depth > 2) return null;
+    if (depth > 3) return null;
     const { min, max } = lateralBounds(blocker, blocker.lane);
-    const step = 0.2;
+    const step = 0.15;
     const candidates = [];
     for (let pos = Math.ceil(min / step) * step; pos <= max + 0.001; pos += step) {
       const p = Math.max(min, Math.min(max, pos));
-      if (Math.abs(p - blocker.lateralPositionM) < 0.1) continue;
-      const distNow = Math.abs(blocker.lateralPositionM - targetLat);
-      const distNew = Math.abs(p - targetLat);
-      if (distNew <= distNow + 0.05) continue;
+      if (Math.abs(p - blocker.lateralPositionM) < 0.08) continue;
       candidates.push(p);
     }
-    candidates.sort((a, b) => Math.abs(a - blocker.lateralPositionM) - Math.abs(b - blocker.lateralPositionM));
+    // prefer moving away from targetLat, but allow any clear position
+    candidates.sort((a, b) => {
+      const da = Math.abs(a - targetLat) - Math.abs(blocker.lateralPositionM - targetLat);
+      const db = Math.abs(b - targetLat) - Math.abs(blocker.lateralPositionM - targetLat);
+      if ((da > 0) !== (db > 0)) return da > 0 ? -1 : 1;
+      return Math.abs(a - blocker.lateralPositionM) - Math.abs(b - blocker.lateralPositionM);
+    });
     for (const cand of candidates) {
-      // check blocker path against halted only first; non-halted stopped may be chain-yielded
       let clear = lateralPathIsClear(world, vehicles, blocker, blocker.lane, cand, duration, blocker.passingTargetId);
-      if (!clear && depth < 2) {
-        // try yielding blockers of blocker (depth+1)
+      if (!clear && depth < 3) {
         const chainBlockers = getBlockingVehicles(world, vehicles, blocker, cand, duration);
-        if (chainBlockers.length > 0 && chainBlockers.every(b => !isHaltRequested(b) && (b.speed || 0) <= 0.8 && b.lateralChangeFromM === null)) {
+        if (chainBlockers.length > 0 && chainBlockers.length <= 3 && chainBlockers.every(b => !isHaltRequested(b) && (b.speed || 0) <= 0.8 && b.lateralChangeFromM === null)) {
           let chainOk = true;
           const chainYields = [];
           for (const cb of chainBlockers) {
@@ -133,7 +134,6 @@
                 for (const cy of chainYields) revertYield(cy.blocker);
                 continue;
               }
-              // keep chain yields applied
               return cand;
             }
           }
