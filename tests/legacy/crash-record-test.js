@@ -1,8 +1,8 @@
 'use strict';
 
-// Direct test of the collision-record logic in browser_app/flowline-sim.js.
-// Places two cars overlapping in the same lane, runs one model step, and
-// checks the observation that is recorded. Also checks a clear road records nothing.
+// Direct test of collision recording in browser_app/flowline-sim.js.
+// Places two cars in physical contact, runs one model step, and checks the
+// collision record. Also checks a clear road records nothing.
 
 const assert = require('assert');
 const path = require('path');
@@ -48,12 +48,13 @@ function stateWith(vehicles) {
   assert.strictEqual(state.crashes.length, 1, 'one collision should be recorded');
   const record = state.crashes[0];
   assert.strictEqual(record.eventType, 'collision');
-  assert.strictEqual(record.cause, 'following-distance-overlap');
+  assert.strictEqual(record.cause, 'lateral-contact');
   assert.strictEqual(record.vehicles.length, 2);
   assert.ok(record.geometry.overlapLengthM > 0, 'overlap length should be positive');
   assert.ok(record.geometry.overlapWidthM > 0, 'overlap width should be positive');
   assert.ok(record.riskIndex && typeof record.riskIndex.score === 'number', 'risk snapshot attached');
-  assert.strictEqual(state.preventedContacts, 1, 'contact should be counted');
+  assert.strictEqual(state.totalCrashes, 1, 'physical crash should be counted');
+  assert.strictEqual(state.preventedContacts, 0, 'actual crash must not be counted as a prevented contact');
   const textMatch = /Collision observed between vehicle (\d+) and vehicle (\d+)\./.exec(state.eventText);
   assert.ok(textMatch, `unexpected event text: ${state.eventText}`);
   assert.deepStrictEqual([Number(textMatch[1]), Number(textMatch[2])].sort(), [1, 2],

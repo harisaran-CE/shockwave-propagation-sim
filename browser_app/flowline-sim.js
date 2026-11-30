@@ -4,7 +4,8 @@
   // Pure individual-vehicle model for Flowline. Nothing in this file touches
   // the DOM. Road-scenario settings arrive as an explicit `world` object:
   //   { scenario: 'busy'|'partial'|'closure', closedLane: 0|1|null,
-  //     barrierPositionM: number, speedLimitKmh: number }
+  //     barrierPositionM: number, speedLimitKmh: number,
+  //     incidentRate/distractionScale: multiplier (default 1), wreckClearanceS (default 30) }
   // Changing a field on `world` changes the model; there is no hidden state.
 
   const ROAD_LENGTH = 500;
@@ -18,6 +19,8 @@
     MAX_STEPS_PER_FRAME: 10
   });
   const STEP = SIM_CONFIG.SIM_DT;
+  const DEFAULT_INCIDENT_RATE = 1;
+  const DEFAULT_WRECK_CLEARANCE_S = 30;
   const ENTRY_SPILLBACK_DURATION = 3;
   const LANE_CHANGE_DURATION = 2.4;
   const MIN_LANE_GAIN = 0.9;
@@ -37,6 +40,7 @@
   const ARRIVAL_MIX = [
     ['car', 0.45], ['motorcycle', 0.24], ['rickshaw', 0.13], ['bus', 0.08], ['truck', 0.10]
   ];
+  const VEHICLE_MASS_KG = Object.freeze({ motorcycle: 180, rickshaw: 420, car: 1350, bus: 12000, truck: 16000 });
 
   const profiles = {
     car: {
@@ -97,6 +101,18 @@
     return !!vehicle && vehicle.kind !== 'barrier' && vehicle.requestedSpeedKmh === 0;
   }
 
+  function lateralFootprintWidth(vehicle) {
+    if (!vehicle?.isCrashed) return vehicle?.width ?? 0;
+    const yaw = Math.abs(vehicle.yawOffsetRad || 0);
+    return Math.abs(Math.cos(yaw)) * vehicle.width + Math.abs(Math.sin(yaw)) * vehicle.length;
+  }
+
+  function longitudinalFootprintLength(vehicle) {
+    if (!vehicle?.isCrashed) return vehicle?.length ?? 0;
+    const yaw = Math.abs(vehicle.yawOffsetRad || 0);
+    return Math.abs(Math.cos(yaw)) * vehicle.length + Math.abs(Math.sin(yaw)) * vehicle.width;
+  }
+
   function barrierBlocksLane(world, lane) {
     return world.scenario === 'closure'
       || (world.scenario === 'partial' && lane === world.closedLane);
@@ -121,7 +137,7 @@
   }
 
   function occupiedLanes(vehicle, lateralPositionM = vehicle.lateralPositionM) {
-    const halfWidth = vehicle.width / 2;
+    const halfWidth = lateralFootprintWidth(vehicle) / 2;
     const firstLane = Math.max(0, Math.floor(
       (lateralPositionM - halfWidth + LANE_WIDTH_M / 2) / LANE_WIDTH_M
     ));
@@ -146,8 +162,9 @@
     for (const other of vehicles) {
       if (other.id === exceptId) continue;
       if (other.id === ignoredId && !isHaltRequested(other)) continue;
+      const subjectWidth = subject ? lateralFootprintWidth(subject) : width;
       const lateralGap = Math.abs(other.lateralPositionM - subjectLateral)
-        - (other.width + width) / 2;
+        - (lateralFootprintWidth(other) + subjectWidth) / 2;
       if (lateralGap >= LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M) continue;
       const isAhead = other.position > position
         || (other.position === position && other.id < exceptId);
@@ -201,15 +218,17 @@
         : sample(random, [0.75, 0.88]);
     const classMaxSpeedKmh = ({ car: 130, motorcycle: 130, bus: 100, truck: 85, rickshaw: 65 })[kind];
     const desiredSpeed = Math.min(classMaxSpeedKmh, speedLimitKmh * speedRatio) / 3.6;
+    const deceleration = sample(random, profile.deceleration);
     const headway = 1.9 - aggressiveness * 1.05;
     const reactionDelayS = 1.15 - aggressiveness * 0.65;
     return {
       id, kind, lane, position, speed: desiredSpeed * (0.82 + random() * 0.16),
       length, width,
+      massKg: VEHICLE_MASS_KG[kind],
       desiredSpeed, classMaxSpeedKmh, speedLimitMps: speedLimitKmh / 3.6,
       speedRatio, aggressiveness,
       accelerationLimit: sample(random, profile.acceleration),
-      deceleration: sample(random, profile.deceleration), minimumGap: sample(random, profile.gap),
+      deceleration, maxDecel: deceleration, minimumGap: sample(random, profile.gap),
       headway, reaction: reactionDelayS, reactionDelayS,
       lookAheadM: sample(random, [80, 140]),
       planningHorizonM: sample(random, [60, 115]),
@@ -228,7 +247,9 @@
       stuckSteps: 0,
       lastLateralFromM: null, lastLateralTargetM: null, lastLateralCompletedTime: -Infinity,
       previousPosition: position, acceleration: 0, requestedSpeedKmh: null,
-      turnSignal: 0, steeringIntent: 0, steeringTargetLane: lane
+      turnSignal: 0, steeringIntent: 0, steeringTargetLane: lane,
+      isCrashed: false, crashTime: null, crashSeverity: null, yawOffsetRad: 0,
+      wheelDamage: false, crashStopUntil: null, impactLateralSpeedMps: 0
     };
   }
 
@@ -247,10 +268,10 @@
     const obstacles = [];
     for (const other of vehicles) {
       if (other.id === vehicle.id) continue;
-      const longGap = Math.abs((other.position ?? 0) - targetPos) - ((other.length ?? 0) + vehicle.length) / 2;
+      const longGap = Math.abs((other.position ?? 0) - targetPos) - (longitudinalFootprintLength(other) + vehicle.length) / 2;
       if (longGap > 0.5) continue;
       const oLat = other.lateralPositionM ?? (other.lane * LANE_WIDTH_M);
-      const oHalf = (other.width ?? 0) / 2 + margin;
+      const oHalf = lateralFootprintWidth(other) / 2 + margin;
       obstacles.push([oLat - oHalf, oLat + oHalf, isHaltRequested(other)]);
     }
     // also treat lane edges
@@ -311,16 +332,16 @@
       const eased = progress * progress * (3 - 2 * progress);
       const lateralPosition = startLateralPositionM
         + (targetLateralPositionM - startLateralPositionM) * eased;
-      if (lateralPosition - vehicle.width / 2 < -LANE_WIDTH_M / 2
-        || lateralPosition + vehicle.width / 2 > 1.5 * LANE_WIDTH_M) return false;
+      if (lateralPosition - lateralFootprintWidth(vehicle) / 2 < -LANE_WIDTH_M / 2
+        || lateralPosition + lateralFootprintWidth(vehicle) / 2 > 1.5 * LANE_WIDTH_M) return false;
       const longitudinalPosition = vehicle.position + (stoppedPullout ? 0 : vehicle.speed * elapsed);
       for (const other of vehicles) {
         if (other.id === vehicle.id) continue;
         const otherLongitudinalPosition = other.position + ((stoppedPullout && (other.speed || 0) < 0.5) ? 0 : other.speed * elapsed);
         const lateralGap = Math.abs(other.lateralPositionM - lateralPosition)
-          - (other.width + vehicle.width) / 2;
+          - (lateralFootprintWidth(other) + vehicle.width) / 2;
         const longitudinalGap = Math.abs(otherLongitudinalPosition - longitudinalPosition)
-          - (other.length + vehicle.length) / 2;
+          - (longitudinalFootprintLength(other) + vehicle.length) / 2;
         const clearance = physicalOnly ? -GEOMETRY_EPSILON_M
           : LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M;
         if (lateralGap < clearance && longitudinalGap < clearance) {
@@ -371,7 +392,8 @@
         lateralPositionM: vehicle.lateralPositionM
       }]))
     });
-    while (state.perceptionHistory.length > 64) state.perceptionHistory.shift();
+    // 256 fixed steps retain more than the configured maximum 4x distraction delay.
+    while (state.perceptionHistory.length > 256) state.perceptionHistory.shift();
   }
 
   function perceivedStates(state, reactionDelayS) {
@@ -384,8 +406,18 @@
     return null;
   }
 
+  function perceptionDelayS(world, vehicle) {
+    const scale = Number(world.distractionScale ?? world.incidentRate ?? DEFAULT_INCIDENT_RATE);
+    return vehicle.reactionDelayS * Math.max(0.25, Math.min(4, Number.isFinite(scale) ? scale : 1));
+  }
+
   function humanFollowingAcceleration(world, state, vehicle) {
-    const perceived = perceivedStates(state, vehicle.reactionDelayS);
+    if (vehicle.isCrashed) {
+      if (Math.abs(vehicle.speed) <= 0.05) return 0;
+      const remaining = Math.max(STEP, (vehicle.crashStopUntil ?? state.time) - state.time);
+      return -vehicle.speed / remaining;
+    }
+    const perceived = perceivedStates(state, perceptionDelayS(world, vehicle));
     const self = perceived?.get(vehicle.id) ?? vehicle;
     const acceleration = vehicle.accelerationLimit * (1 - (vehicle.speed / Math.max(0.1, requestedSpeed(vehicle))) ** 4);
     let result = acceleration;
@@ -393,14 +425,15 @@
     for (const leader of state.vehicles) {
       if (leader.id === vehicle.id) continue;
       const physicalLateralGap = Math.abs(leader.lateralPositionM - vehicle.lateralPositionM)
-        - (vehicle.width + leader.width) / 2;
+        - (lateralFootprintWidth(vehicle) + lateralFootprintWidth(leader)) / 2;
       if (physicalLateralGap >= LATERAL_CLEARANCE_M - GEOMETRY_EPSILON_M) continue;
       const leaderState = perceived?.get(leader.id) ?? leader;
       const lateralGap = Math.abs(leaderState.lateralPositionM - self.lateralPositionM)
-        - (vehicle.width + leader.width) / 2;
-      const gap = leaderState.position - leader.length / 2 - self.position - vehicle.length / 2;
+        - (lateralFootprintWidth(vehicle) + lateralFootprintWidth(leader)) / 2;
+      const leaderLength = longitudinalFootprintLength(leader);
+      const gap = leaderState.position - leaderLength / 2 - self.position - vehicle.length / 2;
       if (lateralGap < LATERAL_CLEARANCE_M && gap > 0 && gap <= vehicle.lookAheadM) {
-        candidates.push({ leader, state: leaderState, gap });
+        candidates.push({ leader: { ...leader, length: leaderLength }, state: leaderState, gap });
       }
     }
     const barrier = barrierLeader(world, vehicle.lane, self.position);
@@ -442,14 +475,14 @@
     if (leader && leader.id === ignoredLeaderId && !isHaltRequested(leader)) leader = null;
     const horizon = (vehicle.speed < 0.5 || (follower && follower.speed < 0.5)) ? 4.0 : LANE_CHANGE_DURATION;
     if (leader) {
-      const frontGap = leader.position - leader.length / 2 - vehicle.position - vehicle.length / 2;
-      const latGap = Math.abs((leader.lateralPositionM ?? 0) - vehicle.lateralPositionM) - ((leader.width ?? 0) + vehicle.width) / 2;
+      const frontGap = leader.position - longitudinalFootprintLength(leader) / 2 - vehicle.position - vehicle.length / 2;
+      const latGap = Math.abs((leader.lateralPositionM ?? 0) - vehicle.lateralPositionM) - (lateralFootprintWidth(leader) + vehicle.width) / 2;
       const frontGapAtEnd = frontGap + ((leader.speed || 0) - (vehicle.speed || 0)) * horizon;
       if (frontGap < LATERAL_CLEARANCE_M && latGap < LATERAL_CLEARANCE_M && frontGapAtEnd < LATERAL_CLEARANCE_M) return false;
     }
     if (follower) {
-      const rearGap = vehicle.position - vehicle.length / 2 - follower.position - follower.length / 2;
-      const latGap = Math.abs((follower.lateralPositionM ?? 0) - vehicle.lateralPositionM) - ((follower.width ?? 0) + vehicle.width) / 2;
+      const rearGap = vehicle.position - vehicle.length / 2 - follower.position - longitudinalFootprintLength(follower) / 2;
+      const latGap = Math.abs((follower.lateralPositionM ?? 0) - vehicle.lateralPositionM) - (lateralFootprintWidth(follower) + vehicle.width) / 2;
       const rearGapAtEnd = rearGap + ((vehicle.speed || 0) - (follower.speed || 0)) * horizon;
       if (rearGap < LATERAL_CLEARANCE_M && latGap < LATERAL_CLEARANCE_M && rearGapAtEnd < LATERAL_CLEARANCE_M) return false;
     }
@@ -497,6 +530,7 @@
   }
 
   function proposalFor(world, state, vehicle) {
+    if (vehicle.isCrashed) return null;
     if (isHaltRequested(vehicle)) {
       vehicle.turnSignal = 0;
       vehicle.steeringIntent = 0;
@@ -1047,13 +1081,213 @@
     }, state.crashes.length);
     state.crashPairs.add(pairKey);
     state.crashes.push(record);
+    state.totalCrashes = (state.totalCrashes || 0) + 1;
     state.eventLog.push(record);
     state.eventText = `Collision observed between vehicle ${pair[0] + 1} and vehicle ${pair[1] + 1}.`;
     return record;
   }
 
+  function collisionSeverity(deltaVKmh) {
+    return deltaVKmh < 15 ? 'minor' : deltaVKmh < 40 ? 'major' : 'severe';
+  }
+
+  function rotatedHalfExtents(vehicle) {
+    const yaw = vehicle.yawOffsetRad || 0;
+    const c = Math.abs(Math.cos(yaw));
+    const s = Math.abs(Math.sin(yaw));
+    return {
+      x: (vehicle.length * c + vehicle.width * s) / 2,
+      z: (vehicle.length * s + vehicle.width * c) / 2
+    };
+  }
+
+  function resolveVehicleCollisions(world, state) {
+    const vehicles = state.vehicles;
+    let resolved = false;
+    // A few sweeps are enough to separate a newly formed pile-up without allowing
+    // discrete vehicles to pass through one another during a fixed time step.
+    for (let sweep = 0; sweep < Math.max(12, vehicles.length * 4); sweep += 1) {
+      let changed = false;
+      for (let i = 0; i < vehicles.length; i += 1) {
+        const a = vehicles[i];
+        const ah = rotatedHalfExtents(a);
+        for (let j = i + 1; j < vehicles.length; j += 1) {
+          const b = vehicles[j];
+          const bh = rotatedHalfExtents(b);
+          const dx = b.position - a.position;
+          const dz = b.lateralPositionM - a.lateralPositionM;
+          const overlapX = ah.x + bh.x - Math.abs(dx);
+          const overlapZ = ah.z + bh.z - Math.abs(dz);
+          if (overlapX <= 1e-5 || overlapZ <= 1e-5) continue;
+
+          const axis = overlapX <= overlapZ ? 'x' : 'z';
+          const penetration = (axis === 'x' ? overlapX : overlapZ) + 0.001;
+          const nx = axis === 'x' ? (dx < 0 ? -1 : 1) : 0;
+          const nz = axis === 'z' ? (dz < 0 ? -1 : 1) : 0;
+          const invMass = (vehicle) => isHaltRequested(vehicle) ? 0 : 1 / Math.max(1, vehicle.massKg || 1350);
+          let invA = invMass(a);
+          let invB = invMass(b);
+          if (invA + invB === 0) invA = invB = 0.5;
+          const invTotal = invA + invB;
+          a.position -= nx * penetration * invA / invTotal;
+          b.position += nx * penetration * invB / invTotal;
+          a.lateralPositionM -= nz * penetration * invA / invTotal;
+          b.lateralPositionM += nz * penetration * invB / invTotal;
+
+          const vaX = a.speed;
+          const vbX = b.speed;
+          const vaZ = (a.lateralSpeedMps || 0) + (a.impactLateralSpeedMps || 0);
+          const vbZ = (b.lateralSpeedMps || 0) + (b.impactLateralSpeedMps || 0);
+          const relativeNormal = (vbX - vaX) * nx + (vbZ - vaZ) * nz;
+          const impactClosingMps = Math.max(0, -relativeNormal);
+          let impulseNs = 0;
+          if (relativeNormal < 0 && invTotal > 0) {
+            impulseNs = -(1 + 0.25) * relativeNormal / invTotal;
+            a.speed = vaX - impulseNs * invA * nx;
+            b.speed = vbX + impulseNs * invB * nx;
+            a.impactLateralSpeedMps = (a.impactLateralSpeedMps || 0) - impulseNs * invA * nz;
+            b.impactLateralSpeedMps = (b.impactLateralSpeedMps || 0) + impulseNs * invB * nz;
+          }
+
+          const tangentSpeed = axis === 'x' ? vbZ - vaZ : vbX - vaX;
+          const yawKick = Math.max(-0.45, Math.min(0.45, tangentSpeed * 0.035));
+          const pair = [a.id, b.id].sort((left, right) => left - right);
+          const pairKey = pair.join(':');
+          if (!state.crashPairs.has(pairKey)) {
+            const deltaVKmh = impactClosingMps * 3.6;
+            const severity = collisionSeverity(deltaVKmh);
+            const crashTime = Number((state.time + STEP).toFixed(3));
+            for (const [vehicle, yawKickForVehicle] of [[a, yawKick], [b, -yawKick]]) {
+              if (!vehicle.isCrashed) {
+                vehicle.isCrashed = true;
+                vehicle.crashTime = crashTime;
+                vehicle.crashStopDurationS = sample(state.random, [0.4, 1.2]);
+                vehicle.crashStopUntil = crashTime + vehicle.crashStopDurationS;
+                vehicle.wheelDamage = true;
+              }
+              vehicle.crashSeverity = vehicle.crashSeverity === 'severe' || severity === 'severe'
+                ? 'severe'
+                : vehicle.crashSeverity === 'major' || severity === 'major' ? 'major' : 'minor';
+              vehicle.yawOffsetRad = Math.max(-0.45, Math.min(0.45, (vehicle.yawOffsetRad || 0) + yawKickForVehicle));
+            }
+            const x = Number(((a.position + b.position) / 2).toFixed(3));
+            const z = Number(((a.lateralPositionM + b.lateralPositionM) / 2).toFixed(3));
+            const riskWeights = world.risk || world.riskConfig || { speed: 0.25, density: 0.25, conflict: 0.25, crash: 0.25 };
+            const record = {
+              id: state.nextCrashId,
+              time: crashTime,
+              x,
+              z,
+              deltaVMps: Number(impactClosingMps.toFixed(4)),
+              deltaVKmh: Number(deltaVKmh.toFixed(3)),
+              vehicleAId: pair[0],
+              vehicleBId: pair[1],
+              impulseNs: Number(impulseNs.toFixed(3)),
+              contactNormal: { x: nx, z: nz },
+              preImpactVelocityA: { x: Number(vaX.toFixed(8)), z: Number(vaZ.toFixed(8)) },
+              preImpactVelocityB: { x: Number(vbX.toFixed(8)), z: Number(vbZ.toFixed(8)) },
+              postImpactVelocityA: { x: Number(a.speed.toFixed(8)), z: Number((a.lateralSpeedMps + a.impactLateralSpeedMps).toFixed(8)) },
+              postImpactVelocityB: { x: Number(b.speed.toFixed(8)), z: Number((b.lateralSpeedMps + b.impactLateralSpeedMps).toFixed(8)) },
+              massKgA: a.massKg,
+              massKgB: b.massKg,
+              severity,
+              eventType: 'collision',
+              crashId: state.nextCrashId++,
+              timeSeconds: state.time,
+              impactPositionM: x,
+              cause: axis === 'x' ? 'following-distance-overlap' : 'lateral-contact',
+              relativeSpeedKmh: Number(deltaVKmh.toFixed(3)),
+              preImpactWindow: preImpactWindow(world, state, a, b),
+              recordedAtStep: state.stepCount + 1,
+              geometry: {
+                roadLengthM: ROAD_LENGTH,
+                laneWidthM: LANE_WIDTH_M,
+                overlapLengthM: Number(overlapX.toFixed(3)),
+                overlapWidthM: Number(overlapZ.toFixed(3))
+              },
+              a: pair[0],
+              b: pair[1],
+              vehicles: [a, b].map((vehicle) => ({
+                vehicleId: vehicle.id,
+                type: profiles[vehicle.kind].label,
+                speedKmh: Number((vehicle.speed * 3.6).toFixed(3)),
+                lane: vehicle.lane + 1,
+                positionM: Number(vehicle.position.toFixed(3)),
+                lengthM: Number(vehicle.length.toFixed(3)),
+                widthM: Number(vehicle.width.toFixed(3)),
+                lateralPositionM: Number(vehicle.lateralPositionM.toFixed(3)),
+                accelerationMps2: Number(vehicle.acceleration.toFixed(3))
+              }))
+            };
+            record.riskIndex = riskIndex(riskWeights, {
+              meanSpeedKmh: ((a.speed + b.speed) / 2) * 3.6,
+              densityVehiclesPerKmPerLane: vehicles.length / (ROAD_LENGTH / 1000 * 2),
+              contactsPrevented: state.preventedContacts
+            }, state.totalCrashes + 1);
+            state.crashPairs.add(pairKey);
+            state.crashes.push(record);
+            state.totalCrashes += 1;
+            state.eventLog.push(record);
+            state.eventText = `Collision observed between vehicle ${pair[0] + 1} and vehicle ${pair[1] + 1}.`;
+          }
+          changed = true;
+          resolved = true;
+        }
+      }
+      if (!changed) break;
+    }
+
+    // Dense three-plus-vehicle contacts can slowly reintroduce a tiny overlap as
+    // each pair is resolved. Finish with a one-sided positional correction so the
+    // fixed step always ends with disjoint physical footprints.
+    for (let sweep = 0; sweep < vehicles.length * 2; sweep += 1) {
+      let changed = false;
+      for (let i = 0; i < vehicles.length; i += 1) {
+        const a = vehicles[i];
+        const ah = rotatedHalfExtents(a);
+        for (let j = i + 1; j < vehicles.length; j += 1) {
+          const b = vehicles[j];
+          const bh = rotatedHalfExtents(b);
+          const dx = b.position - a.position;
+          const dz = b.lateralPositionM - a.lateralPositionM;
+          const overlapX = ah.x + bh.x - Math.abs(dx);
+          const overlapZ = ah.z + bh.z - Math.abs(dz);
+          if (overlapX <= 1e-5 || overlapZ <= 1e-5) continue;
+          const aMovable = !isHaltRequested(a);
+          const bMovable = !isHaltRequested(b);
+          const shift = (Math.min(overlapX, overlapZ) + 0.002);
+          if (overlapX <= overlapZ || (!aMovable && !bMovable)) {
+            if (dx > 0 || (dx === 0 && a.id < b.id)) {
+              if (aMovable) a.position -= shift;
+              else b.position += shift;
+            } else if (bMovable) b.position -= shift;
+            else a.position += shift;
+          } else {
+            const direction = dz < 0 ? -1 : 1;
+            const aMin = -LANE_WIDTH_M / 2 + lateralFootprintWidth(a) / 2;
+            const bMax = 1.5 * LANE_WIDTH_M - LANE_WIDTH_M / 2 - lateralFootprintWidth(b) / 2;
+            if ((direction < 0 && aMovable && a.lateralPositionM - shift >= aMin)
+              || !bMovable) a.lateralPositionM -= direction * shift;
+            else if ((direction > 0 && bMovable && b.lateralPositionM + shift <= bMax)
+              || !aMovable) b.lateralPositionM += direction * shift;
+            else if (aMovable) a.position -= Math.sign(dx || 1) * shift;
+            else if (bMovable) b.position += Math.sign(dx || 1) * shift;
+          }
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    return resolved;
+  }
+
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
+    const requestedWreckClearanceS = Number(world.wreckClearanceS ?? DEFAULT_WRECK_CLEARANCE_S);
+    const wreckClearanceS = Number.isFinite(requestedWreckClearanceS)
+      ? Math.max(0, requestedWreckClearanceS) : DEFAULT_WRECK_CLEARANCE_S;
+    state.vehicles = state.vehicles.filter((vehicle) => !vehicle.isCrashed
+      || state.time - vehicle.crashTime < wreckClearanceS);
     const roadLimitMps = world.speedLimitKmh / 3.6;
     for (const vehicle of state.vehicles) {
       vehicle.speedLimitMps = roadLimitMps;
@@ -1111,24 +1345,22 @@
         ? effectiveLeader
         : detectedLeader;
       const acceleration = humanFollowingAcceleration(world, state, vehicle);
-      const speed = Math.max(0, Math.min(requestedSpeed(vehicle), vehicle.speed + acceleration * STEP));
-      let nextSpeed = speed;
+      const speed = vehicle.isCrashed
+        ? vehicle.speed
+        : Math.max(0, Math.min(requestedSpeed(vehicle), vehicle.speed + acceleration * STEP));
+      let nextSpeed = vehicle.isCrashed
+        ? (state.time + STEP >= (vehicle.crashStopUntil ?? Infinity) ? 0 : vehicle.speed + acceleration * STEP)
+        : speed;
       let position = vehicle.position + (vehicle.speed + nextSpeed) * 0.5 * STEP;
-      if (leader) {
+      // Work-zone barriers remain fixed geometric constraints. Vehicle contact is
+      // handled after integration so a delayed driver can actually hit a vehicle.
+      if (leader?.id < 0) {
         const leaderPosition = leader.id < 0 ? leader.position : nextPosition.get(leader.id);
         const physicalMaximum = leaderPosition
           - (vehicle.length + leader.length) / 2
           - (leader.id < 0 ? vehicle.minimumGap : 0);
-        const maximum = Math.max(
-          vehicle.position,
-          physicalMaximum - (leader.id >= 0 ? LATERAL_CLEARANCE_M : 0)
-        );
+        const maximum = Math.max(vehicle.position, physicalMaximum);
         if (position > maximum) {
-          // Reduce speed before clamping position so the next step stays consistent.
-          if (leader.id >= 0 && position > physicalMaximum) {
-            state.preventedContacts += 1;
-            observePotentialCollision(world, state, vehicle, leader, position, leaderPosition);
-          }
           nextSpeed = Math.max(0, Math.min(
             speed,
             2 * (maximum - vehicle.position) / STEP - vehicle.speed
@@ -1144,7 +1376,10 @@
       let lateralChangeElapsed = vehicle.lateralChangeElapsed;
       let lateralChangeFromM = vehicle.lateralChangeFromM;
       let lateralChangeTargetM = vehicle.lateralChangeTargetM;
-      if (lateralChangeFromM !== null) {
+      if (vehicle.isCrashed) {
+        lateralChangeFromM = null;
+        lateralChangeTargetM = null;
+      } else if (lateralChangeFromM !== null) {
         const changeDuration = vehicle.lateralChangeDuration;
         const proposedElapsed = Math.min(changeDuration, lateralChangeElapsed + STEP);
         const progress = proposedElapsed / changeDuration;
@@ -1185,6 +1420,12 @@
           lateralChangeFromM = null;
           lateralChangeTargetM = null;
         }
+      }
+      if (vehicle.impactLateralSpeedMps) {
+        const roadMin = -LANE_WIDTH_M / 2 + vehicle.width / 2;
+        const roadMax = 1.5 * LANE_WIDTH_M - LANE_WIDTH_M / 2 - vehicle.width / 2;
+        lateralPositionM = Math.max(roadMin, Math.min(roadMax,
+          lateralPositionM + vehicle.impactLateralSpeedMps * STEP));
       }
       nextLateralStates.set(vehicle.id, {
         lateralPositionM, lateralChangeElapsed, lateralChangeFromM, lateralChangeTargetM
@@ -1259,6 +1500,8 @@
         }
       }
       vehicle.lateralSpeedMps = (vehicle.lateralPositionM - vehicle.previousLateralPositionM) / STEP;
+      vehicle.impactLateralSpeedMps *= Math.exp(-4 * STEP);
+      if (Math.abs(vehicle.impactLateralSpeedMps) < 0.02) vehicle.impactLateralSpeedMps = 0;
       if (vehicle.laneChangeFrom !== null) {
         vehicle.previousLaneChangeElapsed = vehicle.laneChangeElapsed;
         vehicle.laneChangeElapsed = vehicle.lateralChangeElapsed;
@@ -1268,6 +1511,8 @@
         }
       }
     }
+
+    resolveVehicleCollisions(world, state);
 
     const byId = new Map(state.vehicles.map((vehicle) => [vehicle.id, vehicle]));
     for (const vehicle of state.vehicles) {
@@ -1317,6 +1562,7 @@
       .map(([kind, lane, position], id) => createVehicle(id, kind, lane, position, random, world.speedLimitKmh))
       .filter((vehicle) => !barrierBlocksLane(world, vehicle.lane)
         || vehicle.position + vehicle.length / 2 + vehicle.minimumGap < world.barrierPositionM);
+    const crashes = [];
     return {
       time: 0, seed: world.seed, vehicles, overtakes: 0, laneChanges: 0, preventedContacts: 0,
       perceptionHistory: [],
@@ -1327,7 +1573,9 @@
       events: [],
       frames: [],
       eventLog: [],
-      crashes: [],
+      crashes,
+      crashEvents: crashes,
+      totalCrashes: 0,
       preImpact: [],
       crashPairs: new Set(),
       nextCrashId: 1,
@@ -1342,7 +1590,7 @@
     let queue = 0;
     for (const vehicle of state.vehicles) {
       counts[vehicle.kind] += 1;
-      speedTotal += vehicle.speed;
+      speedTotal += Math.abs(vehicle.speed);
       if (barrierBlocksLane(world, vehicle.lane)
         && vehicle.position + vehicle.length / 2 >= world.barrierPositionM - 60
         && vehicle.position + vehicle.length / 2 < world.barrierPositionM
@@ -1360,12 +1608,14 @@
       exitedVehicles: state.exited,
       completedOvertakes: state.overtakes,
       laneChanges: state.laneChanges,
-      contactsPrevented: state.preventedContacts
+      contactsPrevented: state.preventedContacts,
+      totalCrashes: state.totalCrashes
     };
   }
 
   const api = Object.freeze({
     SIM_CONFIG, STEP, ROAD_LENGTH, LANE_WIDTH_M, LATERAL_CLEARANCE_M, GEOMETRY_EPSILON_M,
+    DEFAULT_INCIDENT_RATE, DEFAULT_WRECK_CLEARANCE_S,
     SUBLANE_COUNT, ENTRY_SPILLBACK_DURATION, LANE_CHANGE_DURATION, MIN_LANE_GAIN,
     MIN_PASSING_CLOSING_SPEED, PASSING_LOOKAHEAD, RETURN_LANE_DELAY,
     SAFE_FOLLOWER_DECELERATION, COOLDOWN_STEPS, CLOSURE_LOOKAHEAD, CLOSURE_MIN_LOOKAHEAD,
