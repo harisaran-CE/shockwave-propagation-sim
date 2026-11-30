@@ -414,7 +414,7 @@
     if (vehicle.cooldown > 0 && (vehicle.stuckSteps || 0) < 40) return null;
     if (vehicle.cooldown > 0) vehicle.cooldown = 0;
     if (vehicle.lateralChangeFromM !== null) {
-      if (vehicle.speed < 0.5 && !vehicle.physicalPullout
+      if (vehicle.speed < 0.5
         && ((vehicle.lateralStallSteps || 0) > 5 || (vehicle.stuckSteps || 0) > 5)) {
         vehicle.lateralChangeFromM = null;
         vehicle.lateralChangeTargetM = null;
@@ -515,9 +515,9 @@
     const needsPass = !queuedAtFullClosure && currentLeader.kind !== 'barrier'
       && (closingSpeed >= MIN_PASSING_CLOSING_SPEED || blockedBySlowLeader)
       && (currentGap <= Math.max(25, Math.max(closingSpeed, MIN_PASSING_CLOSING_SPEED) * PASSING_LOOKAHEAD) || blockedBySlowLeader);
+    // A stopped follower may pull into any adjacent lane with physical clearance.
     const stoppedQueuePullout = currentLeader.kind !== 'barrier'
-      && currentLeader.speed < 0.5 && vehicle.speed < 0.5
-      && currentLeader.width + vehicle.width + LATERAL_CLEARANCE_M > LANE_WIDTH_M;
+      && currentLeader.speed < 0.5 && vehicle.speed < 0.5;
     if (!needsClosureMerge && !needsPass && !blockedBySlowLeader) {
       vehicle.waitingForMerge = false;
       return null;
@@ -1044,7 +1044,7 @@
             }
           }
         }
-        if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5 && !vehicle.physicalPullout) {
+        if ((vehicle.lateralStallSteps || 0) > 20 && vehicle.speed < 0.5) {
           lateralChangeFromM = null;
           lateralChangeTargetM = null;
           vehicle.physicalPullout = false;
