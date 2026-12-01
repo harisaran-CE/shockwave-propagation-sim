@@ -90,8 +90,8 @@ import * as THREE from './vendor/three.module.min.js';
 
   function makeStudioEnvironment() {
     const source = document.createElement('canvas');
-    source.width = 512;
-    source.height = 256;
+    source.width = 1024;
+    source.height = 512;
     const ctx = source.getContext('2d');
     const sky = ctx.createLinearGradient(0, 0, 0, source.height);
     sky.addColorStop(0, '#203b5b');
@@ -102,9 +102,9 @@ import * as THREE from './vendor/three.module.min.js';
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, source.width, source.height);
     ctx.fillStyle = 'rgba(255,255,255,0.72)';
-    ctx.fillRect(0, 103, source.width, 4);
+    ctx.fillRect(0, source.height * 0.402, source.width, 8);
     ctx.fillStyle = 'rgba(255,255,255,0.38)';
-    ctx.fillRect(0, 116, source.width, 2);
+    ctx.fillRect(0, source.height * 0.453, source.width, 4);
     const texture = new THREE.CanvasTexture(source);
     texture.mapping = THREE.EquirectangularReflectionMapping;
     texture.colorSpace = THREE.SRGBColorSpace;
@@ -306,6 +306,7 @@ import * as THREE from './vendor/three.module.min.js';
     paint(textureCanvas.getContext('2d'), width, height);
     const texture = new THREE.CanvasTexture(textureCanvas);
     texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = Math.min(8, renderer?.capabilities.getMaxAnisotropy() || 1);
     return texture;
   }
 
@@ -1121,10 +1122,10 @@ import * as THREE from './vendor/three.module.min.js';
   function enableLowGraphics(value) {
     lowGraphics = value;
     if (lowGraphicsToggle) lowGraphicsToggle.setAttribute('aria-pressed', String(value));
-    renderer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2.25));
     if (renderer) {
       renderer.shadowMap.enabled = !value;
-      composer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      composer?.setPixelRatio(value ? 1 : Math.min(window.devicePixelRatio || 1, 2.25));
       if (bloomPass) bloomPass.enabled = !value;
     }
   }
@@ -1156,7 +1157,7 @@ import * as THREE from './vendor/three.module.min.js';
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.25));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     scene = new THREE.Scene();
@@ -1174,7 +1175,7 @@ import * as THREE from './vendor/three.module.min.js';
     const keyLight = new THREE.DirectionalLight(0xfff0d6, 3.0);
     keyLight.position.set(-80, 140, 70);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.mapSize.set(4096, 4096);
     keyLight.shadow.camera.left = -320; keyLight.shadow.camera.right = 320;
     keyLight.shadow.camera.top = 120; keyLight.shadow.camera.bottom = -120;
     keyLight.shadow.camera.near = 1; keyLight.shadow.camera.far = 550;
