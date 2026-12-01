@@ -40,7 +40,7 @@ function assertNoOverlap(sim, seed) {
       const overlapX = aX + bX - Math.abs(a.position - b.position);
       const overlapZ = aZ + bZ - Math.abs(a.lateralPositionM - b.lateralPositionM);
       assert.ok(!(overlapX > 1e-4 && overlapZ > 1e-4),
-        `seed ${seed} time ${sim.time}: vehicles ${a.id} and ${b.id} remained overlapped (x=${overlapX.toFixed(4)}, z=${overlapZ.toFixed(4)}, centers=${a.position.toFixed(3)},${a.lateralPositionM.toFixed(3)} / ${b.position.toFixed(3)},${b.lateralPositionM.toFixed(3)}, sizes=${a.length.toFixed(3)}x${a.width.toFixed(3)} / ${b.length.toFixed(3)}x${b.width.toFixed(3)}, halted=${a.requestedSpeedKmh===0},${b.requestedSpeedKmh===0})`);
+        `seed ${seed} time ${sim.time}: vehicles ${a.id} and ${b.id} remained overlapped (x=${overlapX.toFixed(4)}, z=${overlapZ.toFixed(4)}, centers=${a.position.toFixed(3)},${a.lateralPositionM.toFixed(3)} / ${b.position.toFixed(3)},${b.lateralPositionM.toFixed(3)}, sizes=${a.length.toFixed(3)}x${a.width.toFixed(3)} / ${b.length.toFixed(3)}x${b.width.toFixed(3)}, stopped=${a.requestedSpeedKmh===0},${b.requestedSpeedKmh===0})`);
     }
   }
 }
@@ -118,7 +118,7 @@ for (const seed of seeds) {
   assert.ok(impacts.every((event) => event.impulseNs > 0), `seed ${seed}: expected momentum impulse`);
   assert.ok(shockwaveObserved, `seed ${seed}: upstream braking shockwave was not observed`);
   assert.ok(sim.overtakes > startingOvertakes, `seed ${seed}: no overtaking around the incident`);
-  assert.ok(sim.laneChanges > startingLaneChanges, `seed ${seed}: no post-halt lane changes`);
+  assert.ok(sim.laneChanges > startingLaneChanges, `seed ${seed}: no post-stop lane changes`);
   assert.equal(sim.endReached, false, `seed ${seed}: simulation stopped from entrance spillback`);
   assert.ok(sim.time >= startingTime + AFTER_HALT_SECONDS - 0.1, `seed ${seed}: simulation stopped advancing`);
   assert.ok(wreckPresentBeforeClearance, `seed ${seed}: wreck did not persist for its clearance window`);

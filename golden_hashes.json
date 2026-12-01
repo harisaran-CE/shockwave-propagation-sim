@@ -6,7 +6,6 @@
   "defaultSettings": {
     "scenario": "busy",
     "arrivalRate": 24,
-    "variation": 25,
     "speedLimit": 60,
     "barrierPositionM": 320
   },

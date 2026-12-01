@@ -11,7 +11,7 @@ const S = window.FlowlineSim;
 
 const risk = { speed: 0.35, density: 0.25, conflict: 0.25, crash: 0.15 };
 const world = { scenario: 'busy', closedLane: null, barrierPositionM: 320, speedLimitKmh: 60,
-  seed: 5, arrivalRatePerMin: 24, variationPct: 25, risk };
+  seed: 5, arrivalRatePerMin: 24, risk };
 
 function calm() {
   return { meanSpeedKmh: 20, densityVehiclesPerKmPerLane: 4, contactsPrevented: 0 };

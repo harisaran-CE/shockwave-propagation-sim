@@ -7,8 +7,8 @@ Start using the app
 
 The browser app runs locally and does not upload data. It simulates individual
 cars, motorcycles, auto-rickshaws, buses, and trucks. Set the road situation,
-barrier distance from the start, average arrivals, arrival variation, speed
-limit, and run length. Enter a barrier distance from 50 to 450 metres. A lane
+barrier distance from the start, average arrivals, speed limit, and run
+length. Enter a barrier distance from 50 to 450 metres. A lane
 restriction closes one lane; a full closure stops both lanes. Vehicles may
 change lanes if there is enough room. While a barrier scenario is running,
 drag the barrier marker directly on the animated road, or edit the distance

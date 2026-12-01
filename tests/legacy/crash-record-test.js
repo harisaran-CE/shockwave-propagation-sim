@@ -13,7 +13,7 @@ const S = window.FlowlineSim;
 
 const world = {
   scenario: 'busy', closedLane: null, barrierPositionM: 320, speedLimitKmh: 60,
-  seed: 1, arrivalRatePerMin: 24, variationPct: 25,
+  seed: 1, arrivalRatePerMin: 24,
   risk: { speed: 0.35, density: 0.25, conflict: 0.25, crash: 0.15 }
 };
 

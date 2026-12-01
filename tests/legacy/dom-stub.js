@@ -10,7 +10,6 @@ const INITIAL_VALUES = {
   microClosedLane: '1',
   microBarrierPosition: '320',
   microArrivalRate: '24',
-  microVariation: '25',
   microSpeedLimit: '60',
   microDuration: '180',
   microSpeed: '1',

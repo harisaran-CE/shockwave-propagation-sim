@@ -5,7 +5,7 @@ global.window = {};
 require(path.resolve(__dirname, '../../browser_app/flowline-sim.js'));
 const S = window.FlowlineSim;
 const world = { scenario: 'busy', closedLane: null, barrierPositionM: 320, speedLimitKmh: 60,
-  seed: 3, arrivalRatePerMin: 24, variationPct: 25,
+  seed: 3, arrivalRatePerMin: 24,
   risk: { speed: 0.35, density: 0.25, conflict: 0.25, crash: 0.15 } };
 const state = S.createState(world);
 for (let i = 0; i < 400; i += 1) S.step(world, state);

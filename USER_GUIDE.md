@@ -3,7 +3,7 @@
 ## Start a run
 
 1. Open `FlowlineTrafficStudio.exe`.
-2. Use the starting settings or change traffic, inflow variability, restriction location/strength, and run length.
+2. Use the starting settings or change traffic volume, restriction location/strength, and run length.
 3. Select **Run simulation**.
 4. Press **Play** to watch the road, or drag the timeline to inspect a moment.
 
@@ -12,7 +12,6 @@ No Python installation, command prompt, or internet connection is needed.
 ## Watch and save
 
 - Choose playback from 0.25x to 3x. This changes viewing speed only, not the model time step.
-- Set inflow variability to 0% for steady demand or up to 50% for one-second random pulses around the selected average. The exported run records its seed so the random sequence can be reproduced.
 - Save the completed run as CSV for tables, or JSON for all frames and settings.
 If vehicles are selected, the CSV includes their count and IDs in dedicated
 cells, and the JSON marks each selected vehicle with `selected: true`.
@@ -50,7 +49,7 @@ account, server, Python installation, or network connection is required.
 ### Reproduce a run
 
 Use the same app version, seed, road situation, lane selection, barrier
-distance, arrival rate, arrival variation, speed limit, and duration. Results
+distance, arrival rate, speed limit, and duration. Results
 may differ if the simulation code changes between versions.
 
 ### Browser export columns

@@ -810,9 +810,7 @@
 
   function scheduleArrival(world, state) {
     const meanInterval = 60 / world.arrivalRatePerMin;
-    const variation = world.variationPct / 100;
-    const interval = meanInterval * (1 + (state.random() * 2 - 1) * variation);
-    state.nextArrival = state.time + Math.max(0.5, interval);
+    state.nextArrival = state.time + meanInterval;
   }
 
   // Time to collision at or below TTC_CRITICAL_S scores full risk; at or above

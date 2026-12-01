@@ -36,7 +36,7 @@ for (const seed of [41, 42, 43, 44, 45]) {
 }
 assert.ok(fastVehicles.size >= 2, 'fewer than two cars/motorcycles reached 92–106 km/h');
 
-function assertOvertakeScenario(obstacleKind, halted) {
+function assertOvertakeScenario(obstacleKind, stopped) {
   const world = makeWorld(41);
   const state = Sim.createState(world);
   const follower = Sim.createVehicle(0, 'car', 0, 100, state.random, 100);
@@ -45,14 +45,14 @@ function assertOvertakeScenario(obstacleKind, halted) {
   follower.speedRatio = 1.0;
   follower.desiredSpeed = world.speedLimitKmh / 3.6;
   follower.accelerationLimit = 3.2;
-  obstacle.speed = halted ? 0 : 17.5;
-  obstacle.speedRatio = halted ? obstacle.speedRatio : 18.5 / (world.speedLimitKmh / 3.6);
-  obstacle.desiredSpeed = halted ? 0 : 18.5;
-  if (halted) obstacle.requestedSpeedKmh = 0;
+  obstacle.speed = stopped ? 0 : 17.5;
+  obstacle.speedRatio = stopped ? obstacle.speedRatio : 18.5 / (world.speedLimitKmh / 3.6);
+  obstacle.desiredSpeed = stopped ? 0 : 18.5;
+  if (stopped) obstacle.requestedSpeedKmh = 0;
   state.vehicles = [follower, obstacle];
   state.nextArrival = Infinity;
 
-  const monitored = halted ? [follower] : [follower, obstacle];
+  const monitored = stopped ? [follower] : [follower, obstacle];
   const lowSpeedTimes = new Map(monitored.map((vehicle) => [vehicle.id, 0]));
   const maximumLowSpeedTimes = new Map(monitored.map((vehicle) => [vehicle.id, 0]));
   let firstBrakeGap = null;
@@ -77,7 +77,7 @@ function assertOvertakeScenario(obstacleKind, halted) {
     }
   });
 
-  assert.ok(state.overtakes > 0, `car did not overtake ${halted ? 'halted bus' : 'slow truck'}`);
+  assert.ok(state.overtakes > 0, `car did not overtake ${stopped ? 'stopped bus' : 'slow truck'}`);
   assert.equal(state.crashes.length, 0, 'overtake caused a recorded collision');
   const stuckCount = [...maximumLowSpeedTimes.values()].filter((duration) => duration >= 8).length;
   assert.equal(stuckCount, 0, 'STUCK_COUNT must be zero');
@@ -89,9 +89,9 @@ function assertOvertakeScenario(obstacleKind, halted) {
     assert.ok(change.speeds[0] < peak * 0.5, 'steering did not ramp up smoothly');
     assert.ok(change.speeds.at(-1) < peak * 0.5, 'steering did not settle smoothly');
   }
-  if (halted) assert.equal(obstacle.position, 200, 'halted bus moved');
+  if (stopped) assert.equal(obstacle.position, 200, 'stopped bus moved');
 }
 
 assertOvertakeScenario('truck', false);
 assertOvertakeScenario('bus', true);
-console.log(`PASS: ${fastVehicles.size} near-limit vehicles, slow-truck and halted-bus overtakes, smooth braking/steering, STUCK_COUNT=0.`);
+console.log(`PASS: ${fastVehicles.size} near-limit vehicles, slow-truck and stopped-bus overtakes, smooth braking/steering, STUCK_COUNT=0.`);

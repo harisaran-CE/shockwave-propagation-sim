@@ -27,10 +27,6 @@ must never advance or mutate the simulation.
 `flowline-3d.js`. Risk weights are stored with the scenario document and are
 explicitly heuristic and uncalibrated.
 
-The browser halt-and-overtake rules are guarded by `AGENTS.md` and the Node
-regression `tests/flowline-halt-regression.js`. Run it with
-`node tests/flowline-halt-regression.js` before changing those rules.
-
 ## Adding a vehicle type
 
 1. Add its dimensions, color, and driving ranges to `profiles` in

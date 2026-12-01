@@ -46,8 +46,6 @@
     closedLane: $('microClosedLane'),
     barrierPosition: $('microBarrierPosition'),
     arrivalRate: $('microArrivalRate'),
-    variation: $('microVariation'),
-    variationValue: $('microVariationValue'),
     speedLimit: $('microSpeedLimit'),
     duration: $('microDuration'),
     seed: $('microSeed'),
@@ -96,7 +94,6 @@
       speedLimitKmh: Number(ui.speedLimit.value),
       seed: Number(ui.seed.value),
       arrivalRatePerMin: Number(ui.arrivalRate.value),
-      variationPct: Number(ui.variation.value),
       risk: appModel.risk
     };
   }
@@ -344,13 +341,13 @@
       const speed = Number(option.value);
       const result = options.find((item) => item.speed === speed);
       option.disabled = !result?.available;
-      const label = speed === 0 ? '0 km/h (Halt)' : `${speed} km/h`;
+      const label = `${speed} km/h`;
       option.textContent = result?.available ? label : `${label} - unavailable`;
     }
     if (!speedEditActive) {
-      const currentTarget = selected.every((vehicle) => vehicle.requestedSpeedKmh !== null
-        && vehicle.requestedSpeedKmh === selected[0].requestedSpeedKmh)
-        ? selected[0].requestedSpeedKmh : null;
+      const currentTarget = selected.every((vehicle) => vehicle.speedTargetKmh !== null
+        && vehicle.speedTargetKmh === selected[0].speedTargetKmh)
+        ? selected[0].speedTargetKmh : null;
       ui.selectedSpeedCap.value = currentTarget === null
         ? String(options.find((option) => option.available)?.speed ?? SPEED_TARGET_OPTIONS_KMH[0])
         : String(currentTarget);
@@ -359,7 +356,7 @@
       || ui.selectedSpeedCap.selectedOptions[0]?.disabled;
     ui.speedAvailability.textContent = speedEditActive
       ? 'Edit mode active - playback is slowed to 0.5x while you adjust the requested speed.'
-      : `All speed levels are available for the selected vehicle${selected.length > 1 ? 's' : ''}; following and distance rules still take priority. 0 km/h halts the selection.`;
+      : `All speed levels are available for the selected vehicle${selected.length > 1 ? 's' : ''}; following and distance rules still take priority.`;
     ui.cancelSpeedCap.hidden = !speedEditActive;
   }
 
@@ -635,15 +632,14 @@
       closedLane: ui.scenario.value === 'partial' ? Number(ui.closedLane.value) + 1 : null,
       barrierPositionM: ui.scenario.value === 'busy' ? null : barrierPositionM,
       averageArrivalsPerMinute: Number(ui.arrivalRate.value),
-      arrivalVariationPercent: Number(ui.variation.value),
       speedLimitKmh: Number(ui.speedLimit.value),
       durationSeconds: Number(ui.duration.value),
       riskConfig: { ...appModel.risk },
       selectedVehicleIds: Array.from(selectedVehicleIds).sort((a, b) => a - b),
-      requestedVehicleSpeedsKmh: state
+      vehicleSpeedTargetsKmh: state
         ? state.vehicles
-          .filter((vehicle) => vehicle.requestedSpeedKmh !== null)
-          .map((vehicle) => ({ vehicleId: vehicle.id, requestedSpeedKmh: vehicle.requestedSpeedKmh }))
+          .filter((vehicle) => vehicle.speedTargetKmh !== null)
+          .map((vehicle) => ({ vehicleId: vehicle.id, speedTargetKmh: vehicle.speedTargetKmh }))
         : []
     };
     appModel.settings = settings;
@@ -699,7 +695,7 @@
     const selectedIdCell = selectedIds.map((id) => `Vehicle ${id + 1}`).join('; ');
     const columns = [
       'app_version', 'seed', 'scenario', 'closed_lane', 'barrier_position_m', 'average_arrivals_per_minute',
-      'arrival_variation_percent', 'speed_limit_kmh', 'duration_seconds',
+      'speed_limit_kmh', 'duration_seconds',
       'time_seconds', 'barrier_position_at_sample_m', 'vehicles_on_road', 'cars', 'motorcycles', 'auto_rickshaws',
       'buses', 'trucks', 'mean_speed_kmh', 'density_vehicles_per_km_per_lane',
       'queue_at_barrier', 'exited_vehicles', 'completed_overtakes', 'lane_changes',
@@ -707,7 +703,7 @@
     ];
     const rows = exportRows().map((row) => [
       APP_VERSION, settings.seed, settings.scenario, settings.closedLane ?? '', settings.barrierPositionM ?? '',
-      settings.averageArrivalsPerMinute, settings.arrivalVariationPercent,
+      settings.averageArrivalsPerMinute,
       settings.speedLimitKmh, settings.durationSeconds,
       row.timeSeconds, row.barrierPositionM ?? '', row.vehiclesOnRoad, row.vehicleCounts.car, row.vehicleCounts.motorcycle,
       row.vehicleCounts.rickshaw, row.vehicleCounts.bus, row.vehicleCounts.truck,
@@ -738,7 +734,7 @@
         type: profiles[vehicle.kind].label,
         lane: vehicle.lane + 1,
         speedKmh: Number((vehicle.speed * 3.6).toFixed(3)),
-        requestedSpeedKmh: vehicle.requestedSpeedKmh,
+        speedTargetKmh: vehicle.speedTargetKmh,
         forwardView: congestionDetails(vehicle)
       })),
       samples: exportRows(),
@@ -769,7 +765,7 @@
       ui.barrierPosition.value = String(barrierPositionM);
     }
     for (const [control, key] of [[ui.seed, 'seed'], [ui.arrivalRate, 'averageArrivalsPerMinute'],
-      [ui.variation, 'arrivalVariationPercent'], [ui.speedLimit, 'speedLimitKmh'],
+      [ui.speedLimit, 'speedLimitKmh'],
       [ui.duration, 'durationSeconds']]) {
       if (settings[key] !== undefined) control.value = String(settings[key]);
     }
@@ -1048,7 +1044,6 @@
     } else if (active && ui.barrierPosition.validity.rangeOverflow) {
       ui.barrierPosition.setCustomValidity(`Enter a barrier distance no greater than ${ROAD_LENGTH - 50} metres.`);
     }
-    ui.variationValue.textContent = `+/-${ui.variation.value}%`;
     if (ui.scenario.value === 'closure') {
       ui.scenarioHint.textContent = `Both lanes stop at ${barrierPositionM} m.`;
     } else if (ui.scenario.value === 'partial') {
@@ -1360,10 +1355,10 @@
     const option = ui.selectedSpeedCap.selectedOptions[0];
     if (!selected.length || !option || option.disabled) return;
     const target = Number(option.value);
-    for (const vehicle of selected) vehicle.requestedSpeedKmh = target;
+    for (const vehicle of selected) vehicle.speedTargetKmh = target;
     speedEditActive = false;
     state.eventText = target === 0
-      ? `Halted ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'}.`
+      ? `Set ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'} to 0 km/h`.
       : `Set ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'} to a requested ${target} km/h travel speed.`;
     recordFrame(true);
     updateInspector();
@@ -1407,7 +1402,7 @@
     draw();
   });
   for (const control of [
-    ui.scenario, ui.closedLane, ui.arrivalRate, ui.variation,
+    ui.scenario, ui.closedLane, ui.arrivalRate,
     ui.speedLimit, ui.duration, ui.seed
   ]) {
     control.addEventListener('change', () => {
@@ -1430,9 +1425,6 @@
     if (ui.barrierPosition.checkValidity()) return;
     ui.barrierPosition.value = String(barrierPositionM);
     updateScenarioControls();
-  });
-  ui.variation.addEventListener('input', () => {
-    ui.variationValue.textContent = `+/-${ui.variation.value}%`;
   });
   ui.csv.addEventListener('click', exportCsv);
   ui.json.addEventListener('click', exportJson);
@@ -1561,8 +1553,6 @@
       }
       if (settings.arrivalRate !== undefined) ui.arrivalRate.value = String(settings.arrivalRate);
       else ui.arrivalRate.value = '24';
-      if (settings.variation !== undefined) ui.variation.value = String(settings.variation);
-      else ui.variation.value = '25';
       if (settings.speedLimit !== undefined) ui.speedLimit.value = String(settings.speedLimit);
       else ui.speedLimit.value = '60';
       updateScenarioControls();
