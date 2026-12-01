@@ -48,7 +48,7 @@ import * as THREE from './vendor/three.module.min.js';
   let worldGroup;
   let initialized = false, active = false, frame = null;
   let animationFrame = 0, lastTime = 0, fpsStart = 0, fpsFrames = 0;
-  let lowGraphics = false, frozen = false, currentMode = 'chase';
+  let lowGraphics = false, lowGraphicsManuallySet = false, frozen = false, currentMode = 'chase';
   let cameraDistance = 70, orbitAngle = 0.32, orbitPitch = 0.55;
   let cameraTarget = new THREE.Vector3(250, 0, 0);
   let cameraPosition = new THREE.Vector3(195, 38, visualZ(42));
@@ -1109,7 +1109,7 @@ import * as THREE from './vendor/three.module.min.js';
       }
       if (now - fpsStart > 1500) {
         const fps = fpsFrames * 1000 / Math.max(1, now - fpsStart);
-        if (fps < 32) enableLowGraphics(true);
+        if (!lowGraphicsManuallySet && fps < 32) enableLowGraphics(true);
         fpsStart = now;
         fpsFrames = 0;
       }
@@ -1269,7 +1269,10 @@ import * as THREE from './vendor/three.module.min.js';
   }
 
   modeButtons.forEach((control) => control.addEventListener('click', () => setMode(control.dataset['3dMode'])));
-  lowGraphicsToggle?.addEventListener('click', () => enableLowGraphics(lowGraphicsToggle.getAttribute('aria-pressed') !== 'true'));
+  lowGraphicsToggle?.addEventListener('click', () => {
+    lowGraphicsManuallySet = true;
+    enableLowGraphics(lowGraphicsToggle.getAttribute('aria-pressed') !== 'true');
+  });
   freezeToggle?.addEventListener('click', () => {
     frozen = !frozen;
     freezeToggle.setAttribute('aria-pressed', String(frozen));
