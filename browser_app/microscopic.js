@@ -1358,7 +1358,7 @@
     for (const vehicle of selected) vehicle.speedTargetKmh = target;
     speedEditActive = false;
     state.eventText = target === 0
-      ? `Set ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'} to 0 km/h`.
+      ? `Set ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'} to 0 km/h.`
       : `Set ${selected.length} selected vehicle${selected.length === 1 ? '' : 's'} to a requested ${target} km/h travel speed.`;
     recordFrame(true);
     updateInspector();
