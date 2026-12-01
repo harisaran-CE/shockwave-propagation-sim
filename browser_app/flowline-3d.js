@@ -795,11 +795,11 @@ import * as THREE from './vendor/three.module.min.js';
       const pool = vehiclePools[vehicle.kind];
       if (!pool) continue;
       const idx = indexes[vehicle.kind]++;
-        while (idx >= pool.length) {
-          const g = makeVehicleGroup(vehicle.kind);
-          pool.push(g);
-          worldGroup.add(g);
-        }
+      while (idx >= pool.length) {
+        const g = makeVehicleGroup(vehicle.kind);
+        pool.push(g);
+        worldGroup.add(g);
+      }
       const g = pool[idx];
       g.visible = true;
 
