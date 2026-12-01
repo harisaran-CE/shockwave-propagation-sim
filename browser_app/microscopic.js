@@ -892,7 +892,7 @@
       )
     );
     ui.status.textContent = statusText;
-    if (ui.playIcon) ui.playIcon.textContent = running ? 'â¸' : 'â–¶';
+    if (ui.playIcon) ui.playIcon.textContent = running ? '⏸' : '▶';
     if (ui.playText) ui.playText.textContent = running ? 'Pause' : viewFrameIndex !== null ? 'Replay' : (state.endReached || complete ? 'Run' : (state.time ? 'Resume' : 'Run'));
     const badge = $('microStatusBadge');
     if (badge) badge.className = 'status-badge' + (running ? ' is-running' : viewFrameIndex !== null ? ' is-history' : (!running && (state.endReached || complete)) ? ' is-complete' : '');
