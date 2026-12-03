@@ -928,7 +928,7 @@ import * as THREE from './vendor/three.module.min.js';
     flashRing.scale.setScalar(pulse);
     flashRing.material.opacity = 0.9 - (pulse - 1) * 0.3;
     eventLabel.visible = true;
-    eventLabel.element.textContent = 'Simulated event';
+    eventLabel.element.textContent = '⚠ Crash detected';
     eventLabel.position.set(crash.impactPositionM, 5, 0);
   }
 

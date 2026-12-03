@@ -1282,10 +1282,13 @@
   // Advances the model by one fixed step. Does not sample frames or touch the DOM.
   function step(world, state) {
     const requestedWreckClearanceS = Number(world.wreckClearanceS ?? DEFAULT_WRECK_CLEARANCE_S);
-    const wreckClearanceS = Number.isFinite(requestedWreckClearanceS)
-      ? Math.max(0, requestedWreckClearanceS) : DEFAULT_WRECK_CLEARANCE_S;
-    state.vehicles = state.vehicles.filter((vehicle) => !vehicle.isCrashed
-      || state.time - vehicle.crashTime < wreckClearanceS);
+    const wreckClearanceS = Number.isFinite(requestedWreckClearanceS) && requestedWreckClearanceS > 0
+      ? requestedWreckClearanceS : null;
+    if (wreckClearanceS !== null) {
+      state.vehicles = state.vehicles.filter((vehicle) => !vehicle.isCrashed
+        || !Number.isFinite(vehicle.crashTime)
+        || state.time - vehicle.crashTime < wreckClearanceS);
+    }
     const roadLimitMps = world.speedLimitKmh / 3.6;
     for (const vehicle of state.vehicles) {
       vehicle.speedLimitMps = roadLimitMps;
